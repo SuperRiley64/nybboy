@@ -61,12 +61,21 @@ impl CPU {
     pub fn cycle(&mut self) {
         //println!("Cycle pc: {} | wait cycles: {}", self.pc, self.cycles);
 
+        //
+        // Interrupt handling
+        //
+
+        let ie_reg = self.bus.read(0xFFFF); // Fetch Interrupt enable register
+        let if_reg = self.bus.read(0xFF0F); // Fetch interrupt request register
+
+        // Wake up the CPU from halt, even if IME is not enabled
+        if ie_reg & if_reg != 0 {
+            self.halt = false;
+        }
+
         // service interrupts
         if self.ime && self.cycles == 0 { // If interrupts are enabled...
             // Pull the Interrupt Enable Flags (IE) and Interrupt Requested Flags (IF)
-            let ie_reg = self.bus.read(0xFFFF);
-            let if_reg = self.bus.read(0xFF0F);
-
 
             let vblank_enabled: bool = (ie_reg & 0b00000001) != 0;
             let lcd_enabled: bool = (ie_reg & 0b00000010) != 0;
@@ -128,15 +137,18 @@ impl CPU {
             }
         }
 
+        //
         // fetch decode execute
-        if self.cycles == 0 {
+        //
+
+        if self.cycles == 0 && !self.halt && !self.stop{
             let opcode = self.bus.read(self.pc as u16); 
                 //println!("    Running opcode: 0x{:02X}", opcode);
             // cycles is always the documented cycles minus 1.
             match opcode {
                 0x00 => { self.pc = self.pc.wrapping_add(1); self.cycles = 0; } // NOP
                 0x10 => { self.pc = self.pc.wrapping_add(2); self.cycles = 0; self.stop = true; self.bus.timer.reset_div();} // STOP //TODO: Handle RESET
-                0x76 => { self.pc = self.pc.wrapping_add(1); self.cycles = 0; } // HALT //TODO: Interrupt/Reset
+                0x76 => { self.pc = self.pc.wrapping_add(1); self.cycles = 0; self.halt = true; } // HALT //TODO: Halt Bug
                 
                 // 8-bit transfer instructions
                 0x3E => { self.a = self.bus.read((self.pc.wrapping_add(1)) as u16); self.pc = self.pc.wrapping_add(2); self.cycles = 1; } // LD A, n
@@ -557,7 +569,9 @@ impl CPU {
             }
         } else {
             // If we aren't fetching a new instruction, just tick the clock down
-            self.cycles -= 1; // timing
+            if self.cycles > 0 {
+                self.cycles -= 1; // timing
+            }
         }
     }
 
