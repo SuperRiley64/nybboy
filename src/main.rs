@@ -117,11 +117,9 @@ fn main() {
     // Load ROM
     println!("Loading test ROM");
 
-    cpu.bus.cartridge
-        .load_rom(
-            "gb-test-roms-master/games/Tetris (World) (Rev A).gb",
-        )
-        .expect("Failed to load ROM");
+    //cpu.bus.cartridge.load_rom("gb-test-roms-master/games/Dr. Mario (World).gb",).expect("Failed to load ROM");
+    //cpu.bus.cartridge.load_rom("gb-test-roms-master/games/Tetris (World) (Rev A).gb",).expect("Failed to load ROM");
+    cpu.bus.cartridge.load_rom("gb-test-roms-master/cpu_instrs/individual/01-special.gb",).expect("Failed to load ROM");
 
     println!("Test ROM loaded");
 

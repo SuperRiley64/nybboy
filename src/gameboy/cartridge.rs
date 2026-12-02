@@ -19,27 +19,16 @@ impl Cartridge {
         let mut buffer = Vec::new();
         file.read_to_end(&mut buffer)?;
 
-        let bank_size = 0x4000; // 16KiB
+        self.bank00.fill(0);
+        self.banknn.fill(0);
 
-        // 1. Handle bank00 (First 16KiB)
-        if buffer.len() >= bank_size {
-            // We take a "slice" of the buffer from 0 to 16KiB
-            let chunk1 = &buffer[0..bank_size];
-            self.bank00.copy_from_slice(chunk1);
-        } else {
-            println!("Warning: ROM file is smaller than 16KiB!");
-        }
+        let first_len = buffer.len().min(0x4000);
+        self.bank00[..first_len].copy_from_slice(&buffer[..first_len]);
 
-        // 2. Handle banknn (Next 16KiB)
-        // We check if there is enough data for the second bank
-        if buffer.len() >= (bank_size * 2) {
-            // We take a slice from 16KiB to 32KiB
-            let chunk2 = &buffer[bank_size..(bank_size * 2)];
-            self.banknn.copy_from_slice(chunk2);
-        } else if buffer.len() > bank_size {
-            println!("Warning: ROM file is between 16KiB and 32KiB. banknn will be partially empty.");
-        } else {
-            println!("Warning: ROM file is too small to fill banknn.");
+        if buffer.len() > 0x4000 {
+            let second_len = (buffer.len() - 0x4000).min(0x4000);
+            self.banknn[..second_len]
+                .copy_from_slice(&buffer[0x4000..0x4000 + second_len]);
         }
 
         Ok(())

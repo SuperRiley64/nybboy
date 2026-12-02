@@ -28,6 +28,9 @@ impl Bus {
         if address <= 0x3FFF { return self.cartridge.bank00[address as usize]; } // ROM bank 00 space
         if address > 0x3FFF && address <= 0x7FFF { return self.cartridge.banknn[(address - 0x4000) as usize]; } // ROM bank 00 space
 
+        // Joypad Input Register
+        if address == 0xFF00 { return 0xFF; } // All buttons released for now
+
         // Serial Registers
         if address == 0xFF01 { return self.serial.SB } // Serial transfer data byte
         if address == 0xFF02 { return self.serial.SC } // Serial transfer control byte
@@ -58,6 +61,9 @@ impl Bus {
         
         // VRAM
         if address >= 0x8000 && address <= 0x9FFF { return self.ppu.vram[(address - 0x8000) as usize]; }
+
+        // Echo RAM
+        if address >= 0xE000 && address <= 0xFDFF { return self.memory[(address - 0x2000) as usize] }
         
         // OAM
         if address >= 0xFE00 && address <= 0xFE9F { return self.ppu.oam[(address - 0xFE00) as usize]; }
@@ -86,18 +92,41 @@ impl Bus {
         }
         
         // PPU Registers
-        if address == 0xFF40 { self.ppu.lcdc = value; return; }
-        if address == 0xFF41 { self.ppu.stat = value; return; }
+        if address == 0xFF40 {
+            let was_enabled = self.ppu.lcdc & 0x80 != 0;
+            self.ppu.lcdc = value;
+
+            if !was_enabled && value & 0x80 != 0 { // Enable the PPU if needed
+                self.ppu.ly = 0;
+                self.ppu.mode = 2;
+                self.ppu.pix_pos = 0;
+                self.ppu.stat_irq_line = false;
+            }
+
+            return;
+        }
+        if address == 0xFF41 {
+            self.ppu.stat = (self.ppu.stat & 0x07) | (value & 0x78) | 0x80;
+            return;
+        } // Bits 0-2 are controlled by the PPU
         if address == 0xFF42 { self.ppu.scy = value; return; }
         if address == 0xFF43 { self.ppu.scx = value; return; }
         if address == 0xFF44 {
-            self.ppu.ly = 0;
-            self.ppu.pix_pos = 0;
-            self.ppu.mode = 2;
             return;
-        } // LY is reset to 0 when written to
+        } // Unwriteable
         if address == 0xFF45 { self.ppu.lyc = value; return; }
-        if address == 0xFF46 { self.ppu.dma = value; return; }
+        if address == 0xFF46 {
+            self.ppu.dma = value;
+
+            let source = (value as u16) << 8;
+
+            for i in 0..160u16 {
+                let byte = self.read(source + i);
+                self.ppu.oam[i as usize] = byte;
+            }
+
+            return;
+        } //DMA transfer
         if address == 0xFF47 { self.ppu.bgp = value; return; }
         if address == 0xFF48 { self.ppu.obp0 = value; return; }
         if address == 0xFF49 { self.ppu.obp1 = value; return; }
@@ -109,6 +138,9 @@ impl Bus {
     self.ppu.vram[(address - 0x8000) as usize] = value;
     return;
 }
+
+        // Echo RAM
+        if address >= 0xE000 && address <= 0xFDFF { self.memory[(address - 0x2000) as usize] = value; return; }
         
         // OAM
         if address >= 0xFE00 && address <= 0xFE9F { self.ppu.oam[(address - 0xFE00) as usize] = value; return; }

@@ -1063,8 +1063,8 @@ impl CPU {
         // 2. Store the contents of that memory location into A (the "Store" part)
         self.a = self.bus.read(current_addr as u16);
 
-        // 3. Increment the contents of HL (The "Increment" part)
-        let new_addr = (current_addr as u16) - 1;
+        // 3. Decrement the contents of HL
+        let new_addr = (current_addr as u16).wrapping_sub(1);
         self.h = (new_addr >> 8) as u8;
         self.l = (new_addr & 0xFF) as u8;
     }
