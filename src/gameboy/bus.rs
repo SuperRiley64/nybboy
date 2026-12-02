@@ -39,11 +39,7 @@ impl Bus {
         if address == 0xFF07 { return self.timer.control_reg; } // Timer Control Register
 
         if address == 0xFF0F { 
-            let mut val :u8 = 0;
-            
-            if self.timer.irq { val |= 0b00000100; }
-            
-            return val;
+            return self.memory[0xFF0F] | 0xE0;
         }
         
         // PPU Registers
@@ -84,8 +80,9 @@ impl Bus {
         if address == 0xFF07 { self.timer.control_reg = value; } // Timer Control Register
         
         // Interrupt Request Register
-        if address == 0xFF0F { 
-            self.timer.irq = value & 0b00000100 != 0;
+        if address == 0xFF0F {
+            self.memory[0xFF0F] = value & 0x1F;
+            return;
         }
         
         // PPU Registers
@@ -93,7 +90,12 @@ impl Bus {
         if address == 0xFF41 { self.ppu.stat = value; return; }
         if address == 0xFF42 { self.ppu.scy = value; return; }
         if address == 0xFF43 { self.ppu.scx = value; return; }
-        if address == 0xFF44 { self.ppu.ly = value; return; }
+        if address == 0xFF44 {
+            self.ppu.ly = 0;
+            self.ppu.pix_pos = 0;
+            self.ppu.mode = 2;
+            return;
+        } // LY is reset to 0 when written to
         if address == 0xFF45 { self.ppu.lyc = value; return; }
         if address == 0xFF46 { self.ppu.dma = value; return; }
         if address == 0xFF47 { self.ppu.bgp = value; return; }
@@ -103,7 +105,10 @@ impl Bus {
         if address == 0xFF4B { self.ppu.wx = value; return; }
         
         // VRAM
-        if address >= 0x8000 && address <= 0x9FFF { self.ppu.vram[(address - 0x8000) as usize] = value; return; }
+        if address >= 0x8000 && address <= 0x9FFF {
+    self.ppu.vram[(address - 0x8000) as usize] = value;
+    return;
+}
         
         // OAM
         if address >= 0xFE00 && address <= 0xFE9F { self.ppu.oam[(address - 0xFE00) as usize] = value; return; }
@@ -114,6 +119,12 @@ impl Bus {
     pub fn irq_cycle(&mut self){
         if self.timer.irq {
             self.memory[0xFF0F] |= 0x04; // Set the IRQ flag for timer
+        }
+        if self.ppu.request_irq {
+            self.memory[0xFF0F] |= 0x01; // Set the IRQ flag for PPU (Vblank)
+        }
+        if self.ppu.request_stat_irq {
+            self.memory[0xFF0F] |= 0x02; // Set the IRQ flag for STAT
         }
     }
 }
