@@ -13,6 +13,7 @@ use sdl3::video::Window;
 use sdl3_sys::pixels::SDL_PixelFormat;
 use sdl3::render::ScaleMode;
 use sdl3::keyboard::Keycode;
+use rfd::FileDialog;
 
 const GB_WIDTH: u32 = 160;
 const GB_HEIGHT: u32 = 144;
@@ -121,10 +122,19 @@ fn main() {
 
     // Load ROM
     println!("Loading test ROM");
+ 
+    // Open the file browser
+    if let Some(path) = FileDialog::new()
+        .add_filter("Game Boy ROM", &["gb", "gbc", "gbx"])
+        .set_title("Select a Game Boy ROM")
+        .pick_file() 
+    {
+        cpu.bus.cartridge.load_rom(path.to_str().unwrap()).expect("Failed to load ROM");
+    } else {
+        println!("No ROM selected, exiting.");
+        return;
+    }
 
-    //cpu.bus.cartridge.load_rom("gb-test-roms-master/games/Dr. Mario (World).gb",).expect("Failed to load ROM");
-    cpu.bus.cartridge.load_rom("gb-test-roms-master/games/Tetris (World) (Rev A).gb",).expect("Failed to load ROM");
-    //cpu.bus.cartridge.load_rom("gb-test-roms-master/cpu_instrs/individual/01-special.gb",).expect("Failed to load ROM");
 
     println!("Test ROM loaded");
 
