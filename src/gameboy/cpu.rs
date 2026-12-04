@@ -131,6 +131,7 @@ impl CPU {
                 self.bus.write(0xFF0F, val & !0x10); // Clear Joypad flag
 
                 self.ime = false;
+                self.bus.input.irq = false;
                 self.call_address(0x0060);
                 self.cycles = 4;
                 return;

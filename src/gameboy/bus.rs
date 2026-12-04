@@ -2,6 +2,7 @@ use crate::gameboy::cartridge::Cartridge;
 use crate::gameboy::serial::Serial;
 use crate::gameboy::timer::Timer;
 use crate::gameboy::ppu::PPU;
+use crate::gameboy::input::Input;
 
 pub struct Bus {
     pub memory: [u8; 0x10000],
@@ -9,6 +10,7 @@ pub struct Bus {
     pub serial: Serial,
     pub timer: Timer,
     pub ppu: PPU,
+    pub input: Input,
 }
 
 impl Bus {
@@ -19,6 +21,7 @@ impl Bus {
             serial: Serial::new(),
             timer: Timer::new(),
             ppu: PPU::new(),
+            input: Input::new(),
         }
     }
 
@@ -29,7 +32,7 @@ impl Bus {
         if address > 0x3FFF && address <= 0x7FFF { return self.cartridge.banknn[(address - 0x4000) as usize]; } // ROM bank 00 space
 
         // Joypad Input Register
-        if address == 0xFF00 { return 0xFF; } // All buttons released for now
+        if address == 0xFF00 { return self.input.register; }
 
         // Serial Registers
         if address == 0xFF01 { return self.serial.SB } // Serial transfer data byte
@@ -74,6 +77,9 @@ impl Bus {
 
     pub fn write(&mut self, address: u16, value: u8) {
         // Writes to cartridge 0 address space are allowed here, but ignored by read.
+
+        // Joypad Input Register
+        if address == 0xFF00 { self.input.register = (self.input.register & 0x0F) | (value & 0xF0); } // Preserve the lower nibble
         
         // Serial Registers
         if address == 0xFF01 { self.serial.SB = value; return; } // Serial transfer data byte
@@ -157,6 +163,9 @@ impl Bus {
         }
         if self.ppu.request_stat_irq {
             self.memory[0xFF0F] |= 0x02; // Set the IRQ flag for STAT
+        }
+        if self.input.irq {
+            self.memory[0xFF0F] |= 0x04; // Set the IRQ flag for JOYPAD
         }
     }
 }

@@ -2,6 +2,7 @@ mod gameboy;
 mod tests;
 
 use gameboy::cpu::CPU;
+use gameboy::input::Button;
 use std::time::{Duration, Instant};
 use std::thread;
 
@@ -10,6 +11,8 @@ use sdl3::pixels::PixelFormat;
 use sdl3::render::{Canvas, Texture, TextureAccess};
 use sdl3::video::Window;
 use sdl3_sys::pixels::SDL_PixelFormat;
+use sdl3::render::ScaleMode;
+use sdl3::keyboard::Keycode;
 
 const GB_WIDTH: u32 = 160;
 const GB_HEIGHT: u32 = 144;
@@ -96,6 +99,8 @@ fn main() {
         )
         .expect("Failed to create framebuffer texture");
 
+    texture.set_scale_mode(ScaleMode::Nearest);
+
     // Event pump
     let mut event_pump = sdl.event_pump().expect("Failed to create event pump");
 
@@ -118,8 +123,8 @@ fn main() {
     println!("Loading test ROM");
 
     //cpu.bus.cartridge.load_rom("gb-test-roms-master/games/Dr. Mario (World).gb",).expect("Failed to load ROM");
-    //cpu.bus.cartridge.load_rom("gb-test-roms-master/games/Tetris (World) (Rev A).gb",).expect("Failed to load ROM");
-    cpu.bus.cartridge.load_rom("gb-test-roms-master/cpu_instrs/individual/01-special.gb",).expect("Failed to load ROM");
+    cpu.bus.cartridge.load_rom("gb-test-roms-master/games/Tetris (World) (Rev A).gb",).expect("Failed to load ROM");
+    //cpu.bus.cartridge.load_rom("gb-test-roms-master/cpu_instrs/individual/01-special.gb",).expect("Failed to load ROM");
 
     println!("Test ROM loaded");
 
@@ -134,6 +139,9 @@ fn main() {
 
     'emulation: loop {
         t_cycles += 1;
+
+        // Input: every T-cycle
+        cpu.bus.input.cycle();
 
         // PPU: every T-cycle
         cpu.bus.ppu.cycle();
@@ -185,6 +193,89 @@ fn main() {
             for event in event_pump.poll_iter() {
                 match event {
                     Event::Quit { .. } => break 'emulation,
+                    
+                    // Handle Key Down events
+                    Event::KeyDown { keycode, .. } => {
+                        if let Some(keycode) = keycode {
+                            match keycode {
+                                Keycode::W => {
+                                    // Stub: W pressed
+                                    cpu.bus.input.press_button(gameboy::input::Button::UP);
+                                }
+                                Keycode::A => {
+                                    // Stub: A pressed
+                                    cpu.bus.input.press_button(gameboy::input::Button::LEFT);
+                                }
+                                Keycode::S => {
+                                    // Stub: S pressed
+                                    cpu.bus.input.press_button(gameboy::input::Button::DOWN);
+                                }
+                                Keycode::D => {
+                                    // Stub: D pressed
+                                    cpu.bus.input.press_button(gameboy::input::Button::RIGHT);
+                                }
+                                Keycode::Return => {
+                                    // Stub: Enter pressed
+                                    cpu.bus.input.press_button(gameboy::input::Button::START);
+                                }
+                                Keycode::Tilde => {
+                                    // Stub: Tilde pressed
+                                    cpu.bus.input.press_button(gameboy::input::Button::SELECT);
+                                }
+                                Keycode::Down => {
+                                    // Stub: Down Arrow pressed
+                                    cpu.bus.input.press_button(gameboy::input::Button::B);
+                                }
+                                Keycode::Right => {
+                                    // Stub: Right Arrow pressed
+                                    cpu.bus.input.press_button(gameboy::input::Button::A);
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+
+                    // Handle Key Up events
+                    Event::KeyUp { keycode, .. } => {
+                        if let Some(keycode) = keycode {
+                            match keycode {
+                                Keycode::W => {
+                                    // Stub: W pressed
+                                    cpu.bus.input.release_button(gameboy::input::Button::UP);
+                                }
+                                Keycode::A => {
+                                    // Stub: A pressed
+                                    cpu.bus.input.release_button(gameboy::input::Button::LEFT);
+                                }
+                                Keycode::S => {
+                                    // Stub: S pressed
+                                    cpu.bus.input.release_button(gameboy::input::Button::DOWN);
+                                }
+                                Keycode::D => {
+                                    // Stub: D pressed
+                                    cpu.bus.input.release_button(gameboy::input::Button::RIGHT);
+                                }
+                                Keycode::Return => {
+                                    // Stub: Enter pressed
+                                    cpu.bus.input.release_button(gameboy::input::Button::START);
+                                }
+                                Keycode::Tilde => {
+                                    // Stub: Tilde pressed
+                                    cpu.bus.input.release_button(gameboy::input::Button::SELECT);
+                                }
+                                Keycode::Down => {
+                                    // Stub: Down Arrow pressed
+                                    cpu.bus.input.release_button(gameboy::input::Button::B);
+                                }
+                                Keycode::Right => {
+                                    // Stub: Right Arrow pressed
+                                    cpu.bus.input.release_button(gameboy::input::Button::A);
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+
                     _ => {}
                 }
             }
