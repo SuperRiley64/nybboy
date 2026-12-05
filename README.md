@@ -1,4 +1,4 @@
-# rust-gameboy
+# Nybboy
 Game Boy emulator project in Rust and SDL3, using gemma4:12b and opencode as a tool.
 
 ## usage
