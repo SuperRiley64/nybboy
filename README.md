@@ -8,8 +8,12 @@ run `cargo run` to load a ROM and view emulation in an SDL3 window. A dialog win
 
 ## current state of development
 All opcodes have been implemented in cpu.rs and pass the [Blargg CPU test rom suite](https://github.com/retrio/gb-test-roms). 
+
 PPU Background, Object, and Window layers have been implemented, though correct timing needs work.
+
 Joypad works, though falling-edge interrupts still need testing.
+
+So far, it's good enough to play Tetris (minus sound).
 
 ## next steps:
 - HALT bug
