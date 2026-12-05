@@ -1,12 +1,16 @@
 # Nybboy
 Game Boy emulator project in Rust and SDL3, using gemma4:12b and opencode as a tool.
 
-## usage
+<img width="643" height="602" alt="image" src="https://github.com/user-attachments/assets/ba8d2061-eed3-48b7-af95-8276c9caaaf9" />
+
+Nybboy playing [2048 Forever](https://atulvi.itch.io/2048-forever) by atulvi
+
+## Usage
 run `cargo test` to test the emulated CPU. Tests will fail because they were written before the memory map was established.
 run `cargo run` to load a ROM and view emulation in an SDL3 window. A dialog window will open to select a rom.
     **Note:** Only 2-bank, 32KB ROMs are supported at this time.
 
-## current state of development
+## Current state of development
 All opcodes have been implemented in cpu.rs and pass the [Blargg CPU test rom suite](https://github.com/retrio/gb-test-roms). 
 
 PPU Background, Object, and Window layers have been implemented, though correct timing needs work.
@@ -15,7 +19,7 @@ Joypad works, though falling-edge interrupts still need testing.
 
 So far, it's good enough to play Tetris (minus sound).
 
-## next steps:
+## Next steps:
 - HALT bug
 - Correct STOP behavior
 - Timing for PPU
