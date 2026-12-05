@@ -1,23 +1,31 @@
 # rust-gameboy
-Game Boy emulator project in Rust, using gemma4:12b and opencode as a tool.
+Game Boy emulator project in Rust and SDL3, using gemma4:12b and opencode as a tool.
 
 ## usage
 run `cargo test` to test the emulated CPU. Tests will fail because they were written before the memory map was established.
+run `cargo run` to load a ROM and view emulation in an SDL3 window. A dialog window will open to select a rom.
+    **Note:** Only 2-bank, 32KB ROMs are supported at this time.
 
 ## current state of development
 All opcodes have been implemented in cpu.rs and pass the [Blargg CPU test rom suite](https://github.com/retrio/gb-test-roms). 
+PPU Background, Object, and Window layers have been implemented, though correct timing needs work.
+Joypad works, though falling-edge interrupts still need testing.
 
-## next step:
-Implement the PPU and HALT bug.
+## next steps:
+- HALT bug
+- Correct STOP behavior
+- Timing for PPU
+- Mapper chip support in cartridge.rs
 
 ## main.rs 
-Currently loads a test rom and runs the interrupt requests, timer, CPU, and serial output to console.
+Runs the Game Boy T-Cycles and handles SDL3 display, input, and ROM selection.
 
 ## gameboy module
 - cpu.rs: Contains the CPU registers, IRQ handling, fetch/decode/execute cycle, and helper functions. Currently the root file.
     - bus.rs: Contains the system memory and handles reads and writes to the correct hardware registers.
         - serial.rs: Handles serial writes to the console. Very basic and not timed correctly. Used to print from test ROMs.
         - timer.rs: Handles the Game Boy's timer. 
-        - cartridge.rs: Currently loads a ROM from a file into its own memory. Mapper logic will go here.
-        - ppu.rs: Not started yet; will handle display registers, VRAM, and creating a framebuffer for the frontend.
+        - cartridge.rs: Currently loads a ROM from a file into its own memory. Mapper chip logic will go here.
+        - ppu.rs: Handles rendering of tiles to a framebuffer, LCD STAT and VBLANK interrupts, and PPU timing. Needs work.
+        - input.rs: Handles the input register and interrupts, and provides the press_button and release_button functions.
 
