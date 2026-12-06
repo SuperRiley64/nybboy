@@ -3,6 +3,7 @@ use crate::gameboy::serial::Serial;
 use crate::gameboy::timer::Timer;
 use crate::gameboy::ppu::PPU;
 use crate::gameboy::input::Input;
+use crate::gameboy::apu::Apu;
 
 pub struct Bus {
     pub memory: [u8; 0x10000],
@@ -11,6 +12,7 @@ pub struct Bus {
     pub timer: Timer,
     pub ppu: PPU,
     pub input: Input,
+    pub apu: Apu,
 }
 
 impl Bus {
@@ -22,6 +24,7 @@ impl Bus {
             timer: Timer::new(),
             ppu: PPU::new(),
             input: Input::new(),
+            apu: Apu::new(),
         }
     }
 
@@ -52,6 +55,29 @@ impl Bus {
         if address == 0xFF06 { return self.timer.modulo_reg; } // Timer Modulo Register
         if address == 0xFF07 { return self.timer.control_reg; } // Timer Control Register
 
+        // APU Registers
+        if address == 0xFF10 { return self.apu.aud1sweep; }
+        if address == 0xFF11 { return self.apu.aud1len; }
+        if address == 0xFF12 { return self.apu.aud1env; }
+        if address == 0xFF13 { return self.apu.aud1low; }
+        if address == 0xFF14 { return self.apu.aud1high; }
+        if address == 0xFF16 { return self.apu.aud2len; }
+        if address == 0xFF17 { return self.apu.aud2env; }
+        if address == 0xFF18 { return self.apu.aud2low; }
+        if address == 0xFF19 { return self.apu.aud2high; }
+        if address == 0xFF1A { return self.apu.aud3ena; }
+        if address == 0xFF1B { return self.apu.aud3len; }
+        if address == 0xFF1C { return self.apu.aud3level; }
+        if address == 0xFF1D { return self.apu.aud3low; }
+        if address == 0xFF1E { return self.apu.aud3high; }
+        if address == 0xFF20 { return self.apu.aud4len; }
+        if address == 0xFF21 { return self.apu.aud4env; }
+        if address == 0xFF22 { return self.apu.aud4poly; }
+        if address == 0xFF23 { return self.apu.aud4go; }
+        if address == 0xFF24 { return self.apu.audvol; }
+        if address == 0xFF25 { return self.apu.audterm; }
+        if address == 0xFF26 { return self.apu.audena; }
+
         if address == 0xFF0F { 
             return self.memory[0xFF0F] | 0xE0;
         }
@@ -70,6 +96,11 @@ impl Bus {
         if address == 0xFF4A { return self.ppu.wy; }
         if address == 0xFF4B { return self.ppu.wx; }
         
+        // Wave RAM
+        if address >= 0xFF30 && address <= 0xFF3F {
+            return self.apu.wave_ram[(address - 0xFF30) as usize];
+        }
+
         // VRAM
         if address >= 0x8000 && address <= 0x9FFF { return self.ppu.vram[(address - 0x8000) as usize]; }
 
@@ -102,7 +133,7 @@ impl Bus {
         // Serial Registers
         if address == 0xFF01 { self.serial.SB = value; return; } // Serial transfer data byte
         if address == 0xFF02 { self.serial.SC = value; return; } // Serial transfer control byte
-        
+
         // Timer Registers
         if address == 0xFF04 { self.timer.reset_div(); } // Timer Divider Register - Any write resets the timer
         if address == 0xFF05 { 
@@ -111,7 +142,83 @@ impl Bus {
             } // Timer Counter Register
         if address == 0xFF06 { self.timer.modulo_reg = value; } // Timer Modulo Register
         if address == 0xFF07 { self.timer.control_reg = value; } // Timer Control Register
-        
+
+        // APU Registers
+        // TODO: Move APU state handling to apu.rs
+        if address == 0xFF10 { self.apu.aud1sweep = value; return; }
+        if address == 0xFF11 { self.apu.aud1len = value; return; }
+        if address == 0xFF12 { self.apu.aud1env = value; return; }
+        if address == 0xFF13 { self.apu.aud1low = value; return; }
+        // Channel 1: NR14
+        if address == 0xFF14 {
+            self.apu.aud1high = value;
+
+            if value & 0x80 != 0 && self.apu.audena & 0x80 != 0 {
+                let frequency =
+                    (((value & 0x07) as u16) << 8)
+                    | self.apu.aud1low as u16;
+
+                self.apu.channel1_state.is_active = true;
+                self.apu.channel1_state.duty_position = 0;
+                self.apu.channel1_state.period_counter =
+                    (2048 - frequency) * 4;
+                self.apu.channel1_state.current_volume =
+                    self.apu.aud1env >> 4;
+                self.apu.channel1_state.length_timer =
+                    64 - (self.apu.aud1len & 0x3F) as u16;
+            }
+
+            return;
+        }
+        if address == 0xFF16 { self.apu.aud2len = value; return; }
+        if address == 0xFF17 { self.apu.aud2env = value; return; }
+        if address == 0xFF18 { self.apu.aud2low = value; return; }
+        // Channel 2: NR24
+        if address == 0xFF19 {
+            self.apu.aud2high = value;
+
+            if value & 0x80 != 0 && self.apu.audena & 0x80 != 0 {
+                let frequency =
+                    (((value & 0x07) as u16) << 8)
+                    | self.apu.aud2low as u16;
+
+                self.apu.channel2_state.is_active = true;
+                self.apu.channel2_state.duty_position = 0;
+                self.apu.channel2_state.period_counter =
+                    (2048 - frequency) * 4;
+                self.apu.channel2_state.current_volume =
+                    self.apu.aud2env >> 4;
+                self.apu.channel2_state.length_timer =
+                    64 - (self.apu.aud2len & 0x3F) as u16;
+            }
+
+            return;
+        }
+        if address == 0xFF1A { self.apu.aud3ena = value; return; }
+        if address == 0xFF1B { self.apu.aud3len = value; return; }
+        if address == 0xFF1C { self.apu.aud3level = value; return; }
+        if address == 0xFF1D { self.apu.aud3low = value; return; }
+        if address == 0xFF1E { self.apu.aud3high = value; return; }
+        if address == 0xFF20 { self.apu.aud4len = value; return; }
+        if address == 0xFF21 { self.apu.aud4env = value; return; }
+        if address == 0xFF22 { self.apu.aud4poly = value; return; }
+        if address == 0xFF23 { self.apu.aud4go = value; return; }
+        if address == 0xFF24 { self.apu.audvol = value; return; }
+        if address == 0xFF25 { self.apu.audterm = value; return; }
+        // NR52: Audio Master Control
+        if address == 0xFF26 {
+            self.apu.audena = value & 0x80;
+
+            if self.apu.audena == 0 {
+                self.apu.channel1_state.is_active = false;
+                self.apu.channel2_state.is_active = false;
+                self.apu.channel3_state.is_active = false;
+                self.apu.channel4_state.is_active = false;
+            }
+
+            return;
+        }
+
         // Interrupt Request Register
         if address == 0xFF0F {
             self.memory[0xFF0F] = value & 0x1F;
@@ -122,14 +229,14 @@ impl Bus {
         if address == 0xFF40 {
             let was_enabled = self.ppu.lcdc & 0x80 != 0;
             self.ppu.lcdc = value;
-
+            
             if !was_enabled && value & 0x80 != 0 { // Enable the PPU if needed
                 self.ppu.ly = 0;
                 self.ppu.mode = 2;
                 self.ppu.pix_pos = 0;
                 self.ppu.stat_irq_line = false;
             }
-
+            
             return;
         }
         if address == 0xFF41 {
@@ -144,14 +251,14 @@ impl Bus {
         if address == 0xFF45 { self.ppu.lyc = value; return; }
         if address == 0xFF46 {
             self.ppu.dma = value;
-
+            
             let source = (value as u16) << 8;
-
+            
             for i in 0..160u16 {
                 let byte = self.read(source + i);
                 self.ppu.oam[i as usize] = byte;
             }
-
+            
             return;
         } //DMA transfer
         if address == 0xFF47 { self.ppu.bgp = value; return; }
@@ -160,6 +267,12 @@ impl Bus {
         if address == 0xFF4A { self.ppu.wy = value; return; }
         if address == 0xFF4B { self.ppu.wx = value; return; }
         
+        // Wave RAM
+        if address >= 0xFF30 && address <= 0xFF3F {
+            self.apu.wave_ram[(address - 0xFF30) as usize] = value;
+            return;
+        }
+
         // VRAM
         if address >= 0x8000 && address <= 0x9FFF { self.ppu.vram[(address - 0x8000) as usize] = value; return; }
 

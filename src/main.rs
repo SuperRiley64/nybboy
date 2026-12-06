@@ -14,6 +14,9 @@ use sdl3_sys::pixels::SDL_PixelFormat;
 use sdl3::render::ScaleMode;
 use sdl3::keyboard::Keycode;
 use rfd::FileDialog;
+use ringbuf::traits::Producer;
+
+use gameboy::audio::AudioSystem;
 
 const GB_WIDTH: u32 = 160;
 const GB_HEIGHT: u32 = 144;
@@ -21,6 +24,8 @@ const SCALE: u32 = 4;
 
 const FRAME_T_CYCLES: u64 = 70_224;
 const FRAME_DURATION: Duration = Duration::from_nanos(16_742_706);
+const GB_CLOCK_HZ: u64 = 4_194_304;
+const AUDIO_SAMPLE_RATE: u64 = 44_100;
 
 fn rgb555_to_rgb888(color: u16) -> (u8, u8, u8) {
     let r5 = ((color >> 10) & 0x1F) as u8;
@@ -122,7 +127,7 @@ fn main() {
 
     // Load ROM
     println!("Loading test ROM");
- 
+    
     // Open the file browser
     if let Some(path) = FileDialog::new()
         .add_filter("Game Boy ROM", &["gb", "gbc", "gbx"])
@@ -135,17 +140,21 @@ fn main() {
         return;
     }
 
-
     println!("Test ROM loaded");
 
     // Emulation clocks
     let mut t_cycles: u64 = 0;
     let mut m_cycles: u64 = 0;
+    let mut audio_sample_accumulator: u64 = 0;
 
     let mut next_frame_time = Instant::now() + FRAME_DURATION;
     let mut next_event_poll = Instant::now();
 
     println!("Running CPU");
+
+    // Audio Setup
+    let audio_system = AudioSystem::new();
+    let mut producer = audio_system.producer;
 
     'emulation: loop {
         t_cycles += 1;
@@ -161,115 +170,102 @@ fn main() {
                         if let Some(keycode) = keycode {
                             match keycode {
                                 Keycode::W => {
-                                    // Stub: W pressed
                                     cpu.bus.input.press_button(gameboy::input::Button::UP);
                                 }
                                 Keycode::A => {
-                                    // Stub: A pressed
                                     cpu.bus.input.press_button(gameboy::input::Button::LEFT);
                                 }
                                 Keycode::S => {
-                                    // Stub: S pressed
                                     cpu.bus.input.press_button(gameboy::input::Button::DOWN);
                                 }
                                 Keycode::D => {
-                                    // Stub: D pressed
                                     cpu.bus.input.press_button(gameboy::input::Button::RIGHT);
                                 }
                                 Keycode::Return => {
-                                    // Stub: Enter pressed
                                     cpu.bus.input.press_button(gameboy::input::Button::START);
                                 }
                                 Keycode::Tilde => {
-                                    // Stub: Tilde pressed
                                     cpu.bus.input.press_button(gameboy::input::Button::SELECT);
                                 }
                                 Keycode::Down => {
-                                    // Stub: Down Arrow pressed
                                     cpu.bus.input.press_button(gameboy::input::Button::B);
                                 }
                                 Keycode::Right => {
-                                    // Stub: Right Arrow pressed
                                     cpu.bus.input.press_button(gameboy::input::Button::A);
                                 }
                                 _ => {}
                             }
                         }
                     }
-
+                    
                     // Handle Key Up events
                     Event::KeyUp { keycode, .. } => {
                         if let Some(keycode) = keycode {
                             match keycode {
                                 Keycode::W => {
-                                    // Stub: W pressed
                                     cpu.bus.input.release_button(gameboy::input::Button::UP);
                                 }
                                 Keycode::A => {
-                                    // Stub: A pressed
                                     cpu.bus.input.release_button(gameboy::input::Button::LEFT);
                                 }
                                 Keycode::S => {
-                                    // Stub: S pressed
                                     cpu.bus.input.release_button(gameboy::input::Button::DOWN);
                                 }
                                 Keycode::D => {
-                                    // Stub: D pressed
                                     cpu.bus.input.release_button(gameboy::input::Button::RIGHT);
                                 }
                                 Keycode::Return => {
-                                    // Stub: Enter pressed
                                     cpu.bus.input.release_button(gameboy::input::Button::START);
                                 }
                                 Keycode::Tilde => {
-                                    // Stub: Tilde pressed
                                     cpu.bus.input.release_button(gameboy::input::Button::SELECT);
                                 }
                                 Keycode::Down => {
-                                    // Stub: Down Arrow pressed
                                     cpu.bus.input.release_button(gameboy::input::Button::B);
                                 }
                                 Keycode::Right => {
-                                    // Stub: Right Arrow pressed
                                     cpu.bus.input.release_button(gameboy::input::Button::A);
                                 }
                                 _ => {}
                             }
                         }
                     }
-
+                    
                     _ => {}
                 }
             }
-
+            
             next_event_poll = Instant::now() + Duration::from_millis(2);
         }
-
+        
         // Input: every T-cycle
         cpu.bus.input.cycle();
-
+        
         // PPU: every T-cycle
         cpu.bus.ppu.cycle();
-
+        
         // Timer: every T-cycle unless stopped
         if !cpu.stop {
             cpu.bus.timer.cycle(t_cycles);
         }
-
+        
         // Serial: approximately 8192 Hz
         if t_cycles % 512 == 0 && !cpu.stop {
             cpu.bus.serial.cycle();
         }
-
+        
         // Interrupt handling
         cpu.bus.irq_cycle();
-
+        
+        // APU: every T-cycle
+        cpu.bus.apu.tick();
+        
         // CPU: one machine cycle every 4 T-cycles
         if t_cycles % 4 == 0 {
             cpu.cycle();
             m_cycles += 1;
         }
-
+        
         // Render approximately once per Game Boy frame
         if t_cycles % FRAME_T_CYCLES == 0 {
             update_screen(
@@ -277,22 +273,35 @@ fn main() {
                 &mut texture,
                 &cpu.bus.ppu.framebuffer,
             );
-
+            
             // Frame pacing
             let now = Instant::now();
-
+            
             if now < next_frame_time {
                 thread::sleep(next_frame_time - now);
             }
-
+            
             // Advance schedule; recover if we fall behind
             next_frame_time += FRAME_DURATION;
-
+            
             if Instant::now() > next_frame_time {
                 next_frame_time = Instant::now() + FRAME_DURATION;
             }
         }
-    }
 
+        // Audio: generate samples at 44.1 kHz
+        audio_sample_accumulator += AUDIO_SAMPLE_RATE;
+
+        if audio_sample_accumulator >= GB_CLOCK_HZ {
+            audio_sample_accumulator -= GB_CLOCK_HZ;
+
+            let samples = cpu.bus.apu.render_samples(1);
+
+            for sample in samples {
+                let _ = producer.try_push(sample);
+            }
+        }
+    }
+    
     println!("Emulator exited");
 }

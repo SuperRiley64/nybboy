@@ -1,3 +1,5 @@
+pub mod apu;
+pub mod audio;
 pub mod timer;
 pub mod serial;
 pub mod cartridge;
