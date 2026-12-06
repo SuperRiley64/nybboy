@@ -64,7 +64,7 @@ impl Input {
         }
 
         // Preserve selection bits, update input lines.
-        self.register = (self.register & 0xF0) | lines;
+        self.register = 0xC0 | (self.register & 0x30) | lines;
 
         // Request IRQ on HIGH -> LOW transition.
         if (old_lines & !lines) != 0 {
@@ -96,5 +96,10 @@ impl Input {
             Button::LEFT => { self.left = false; } 
             Button::RIGHT => { self.right = false; } 
         }
+    }
+
+    pub fn write_register(&mut self, value: u8) {
+        self.register = 0xC0 | (self.register & 0x0F) | (value & 0x30);
+        self.cycle();
     }
 }

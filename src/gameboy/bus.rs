@@ -28,8 +28,13 @@ impl Bus {
     // Reads the correct data from the memory map
     pub fn read(&self, address: u16) -> u8 {
         // Cartridge Memory
-        if address <= 0x3FFF { return self.cartridge.bank00[address as usize]; } // ROM bank 00 space
-        if address > 0x3FFF && address <= 0x7FFF { return self.cartridge.banknn[(address - 0x4000) as usize]; } // ROM bank 00 space
+        if address <= 0x3FFF { return self.cartridge.read(address); } // ROM bank 00 space
+        if address > 0x3FFF && address <= 0x7FFF { return self.cartridge.read(address); } // ROM bank 00 space
+
+        // External Cartridge RAM
+        if address >= 0xA000 && address <= 0xBFFF {
+            return self.cartridge.read(address);
+        }
 
         // Joypad Input Register
         if address == 0xFF00 { return self.input.register; }
@@ -40,7 +45,10 @@ impl Bus {
 
         // Timer Registers
         if address == 0xFF04 { return self.timer.div_reg; } // Timer Divider Register - Any write resets the timer
-        if address == 0xFF05 { return self.timer.counter_reg; } // Timer Counter Register
+        if address == 0xFF05 { 
+            println!("Timer Read - TIMA: {} T-Cycle: {}", self.timer.counter_reg, self.timer.t_cycle);
+            return self.timer.counter_reg; 
+        } // Timer Counter Register
         if address == 0xFF06 { return self.timer.modulo_reg; } // Timer Modulo Register
         if address == 0xFF07 { return self.timer.control_reg; } // Timer Control Register
 
@@ -76,10 +84,20 @@ impl Bus {
     }
 
     pub fn write(&mut self, address: u16, value: u8) {
-        // Writes to cartridge 0 address space are allowed here, but ignored by read.
+        // Cartridge ROM area: mapper control writes
+        if address <= 0x7FFF {
+            self.cartridge.write(address, value);
+            return;
+        }
+
+        // External cartridge RAM
+        if address >= 0xA000 && address <= 0xBFFF {
+            self.cartridge.write(address, value);
+            return;
+        }
 
         // Joypad Input Register
-        if address == 0xFF00 { self.input.register = (self.input.register & 0x0F) | (value & 0xF0); } // Preserve the lower nibble
+        if address == 0xFF00 { self.input.write_register(value); return; }// Preserve the lower nibble
         
         // Serial Registers
         if address == 0xFF01 { self.serial.SB = value; return; } // Serial transfer data byte
@@ -87,7 +105,10 @@ impl Bus {
         
         // Timer Registers
         if address == 0xFF04 { self.timer.reset_div(); } // Timer Divider Register - Any write resets the timer
-        if address == 0xFF05 { self.timer.counter_reg = value; } // Timer Counter Register
+        if address == 0xFF05 { 
+            self.timer.counter_reg = value; 
+            println!("Timer Write - TIMA: {} T-Cycle: {}", self.timer.counter_reg, self.timer.t_cycle);
+            } // Timer Counter Register
         if address == 0xFF06 { self.timer.modulo_reg = value; } // Timer Modulo Register
         if address == 0xFF07 { self.timer.control_reg = value; } // Timer Control Register
         
@@ -140,10 +161,7 @@ impl Bus {
         if address == 0xFF4B { self.ppu.wx = value; return; }
         
         // VRAM
-        if address >= 0x8000 && address <= 0x9FFF {
-    self.ppu.vram[(address - 0x8000) as usize] = value;
-    return;
-}
+        if address >= 0x8000 && address <= 0x9FFF { self.ppu.vram[(address - 0x8000) as usize] = value; return; }
 
         // Echo RAM
         if address >= 0xE000 && address <= 0xFDFF { self.memory[(address - 0x2000) as usize] = value; return; }
@@ -157,6 +175,7 @@ impl Bus {
     pub fn irq_cycle(&mut self){
         if self.timer.irq {
             self.memory[0xFF0F] |= 0x04; // Set the IRQ flag for timer
+            self.timer.irq = false;
         }
         if self.ppu.request_irq {
             self.memory[0xFF0F] |= 0x01; // Set the IRQ flag for PPU (Vblank)
@@ -166,6 +185,7 @@ impl Bus {
         }
         if self.input.irq {
             self.memory[0xFF0F] |= 0x04; // Set the IRQ flag for JOYPAD
+            self.input.irq = false;
         }
     }
 }

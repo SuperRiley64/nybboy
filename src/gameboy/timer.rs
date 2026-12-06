@@ -5,52 +5,64 @@ pub struct Timer {
     pub modulo_reg: u8, // TMA: Timer Modulo
     pub control_reg: u8, // TAC: Timer Control
     pub irq: bool,
+    pub div_counter: u16,
+    pub t_cycle: u64,
 }
 
 impl Timer {
     pub fn new() -> Self {
         Self {
-            div_reg: 0,
-            counter_reg: 0,
-            modulo_reg: 0,
-            control_reg: 0,
-            irq: false,
+            div_reg: 0,       // DIV  (FF04) - Divider register
+            counter_reg: 0,   // TIMA (FF05) - Timer counter
+            modulo_reg: 0,    // TMA  (FF06) - Timer modulo
+            control_reg: 0,   // TAC  (FF07) - Timer control
+            irq: false,       // Timer interrupt request
+            div_counter: 0,   // Internal 16-bit divider counter
+            t_cycle: 0, // Store current T-Cycle for debug
         }
     }
 
-    pub fn reset_div(&mut self){
+    pub fn reset_div(&mut self) {
+        self.div_counter = 0;
         self.div_reg = 0;
     }
 
     //TODO: Implement DMG timer-tick behavior on timer disable https://gbdev.io/pandocs/Timer_Obscure_Behaviour.html#relation-between-timer-and-divider-register
-    pub fn cycle(&mut self, t_cycles :u64) {
-        let mut should_tick = false;
-        let enabled = self.control_reg & 0x04 != 0;
-        let clock_select = self.control_reg & 0x03;
+    pub fn cycle(&mut self, _t_cycles: u64) {
+        self.t_cycle = _t_cycles;
+        let old_signal = self.timer_signal();
 
-        if t_cycles % 256 == 0 {
-            self.div_reg = self.div_reg.wrapping_add(1);
-        }
+        self.div_counter = self.div_counter.wrapping_add(1);
+        self.div_reg = (self.div_counter >> 8) as u8;
 
-        //TODO: Update these to run from the div_reg
-        if enabled { // If Enable bit is set...
-            match clock_select {
-                0x00 => { should_tick = t_cycles % 1024 == 0; }
-                0x01 =>  { should_tick = t_cycles % 16 == 0; }
-                0x02 =>  { should_tick = t_cycles % 64 == 0; }
-                0x03 =>  { should_tick = t_cycles % 256 == 0; }
-                _ => { should_tick = false }
-            }
-        }
+        let new_signal = self.timer_signal();
 
-        if should_tick {
+        // TIMA increments on a falling edge of the selected divider bit.
+        if old_signal && !new_signal {
             let (result, overflow) = self.counter_reg.overflowing_add(1);
-            self.counter_reg = result;
 
-            if overflow { // If counter register overflowed...
+            if overflow {
                 self.counter_reg = self.modulo_reg;
                 self.irq = true;
+            } else {
+                self.counter_reg = result;
             }
         }
+    }
+
+    fn timer_signal(&self) -> bool {
+        if self.control_reg & 0x04 == 0 {
+            return false;
+        }
+
+        let bit = match self.control_reg & 0x03 {
+            0x00 => 9, // 4096 Hz
+            0x01 => 3, // 262144 Hz
+            0x02 => 5, // 65536 Hz
+            0x03 => 7, // 16384 Hz
+            _ => unreachable!(),
+        };
+
+        self.div_counter & (1 << bit) != 0
     }
 }

@@ -150,54 +150,6 @@ fn main() {
     'emulation: loop {
         t_cycles += 1;
 
-        // Input: every T-cycle
-        cpu.bus.input.cycle();
-
-        // PPU: every T-cycle
-        cpu.bus.ppu.cycle();
-
-        // Interrupt handling
-        cpu.bus.irq_cycle();
-
-        // Timer
-        if !cpu.stop {
-            cpu.bus.timer.cycle(m_cycles);
-        }
-
-        // CPU: one machine cycle every 4 T-cycles
-        if t_cycles % 4 == 0 {
-            cpu.cycle();
-            m_cycles += 1;
-        }
-
-        // Serial: approximately 8192 Hz
-        if t_cycles % 512 == 0 && !cpu.stop {
-            cpu.bus.serial.cycle();
-        }
-
-        // Render approximately once per Game Boy frame
-        if t_cycles % FRAME_T_CYCLES == 0 {
-            update_screen(
-                &mut canvas,
-                &mut texture,
-                &cpu.bus.ppu.framebuffer,
-            );
-
-            // Frame pacing
-            let now = Instant::now();
-
-            if now < next_frame_time {
-                thread::sleep(next_frame_time - now);
-            }
-
-            // Advance schedule; recover if we fall behind
-            next_frame_time += FRAME_DURATION;
-
-            if Instant::now() > next_frame_time {
-                next_frame_time = Instant::now() + FRAME_DURATION;
-            }
-        }
-
         // Poll events regularly without doing it on every emulated T-cycle
         if Instant::now() >= next_event_poll {
             for event in event_pump.poll_iter() {
@@ -291,6 +243,54 @@ fn main() {
             }
 
             next_event_poll = Instant::now() + Duration::from_millis(2);
+        }
+
+        // Input: every T-cycle
+        cpu.bus.input.cycle();
+
+        // PPU: every T-cycle
+        cpu.bus.ppu.cycle();
+
+        // Timer: every T-cycle unless stopped
+        if !cpu.stop {
+            cpu.bus.timer.cycle(t_cycles);
+        }
+
+        // Serial: approximately 8192 Hz
+        if t_cycles % 512 == 0 && !cpu.stop {
+            cpu.bus.serial.cycle();
+        }
+
+        // Interrupt handling
+        cpu.bus.irq_cycle();
+
+        // CPU: one machine cycle every 4 T-cycles
+        if t_cycles % 4 == 0 {
+            cpu.cycle();
+            m_cycles += 1;
+        }
+
+        // Render approximately once per Game Boy frame
+        if t_cycles % FRAME_T_CYCLES == 0 {
+            update_screen(
+                &mut canvas,
+                &mut texture,
+                &cpu.bus.ppu.framebuffer,
+            );
+
+            // Frame pacing
+            let now = Instant::now();
+
+            if now < next_frame_time {
+                thread::sleep(next_frame_time - now);
+            }
+
+            // Advance schedule; recover if we fall behind
+            next_frame_time += FRAME_DURATION;
+
+            if Instant::now() > next_frame_time {
+                next_frame_time = Instant::now() + FRAME_DURATION;
+            }
         }
     }
 
