@@ -1,8 +1,9 @@
 mod gameboy;
+mod audio;
 mod tests;
 
 use gameboy::cpu::CPU;
-use gameboy::input::Button;
+use audio::AudioSystem;
 use std::time::{Duration, Instant};
 use std::thread;
 
@@ -15,8 +16,8 @@ use sdl3::render::ScaleMode;
 use sdl3::keyboard::Keycode;
 use rfd::FileDialog;
 use ringbuf::traits::Producer;
+use std::sync::atomic::Ordering;
 
-use gameboy::audio::AudioSystem;
 
 const GB_WIDTH: u32 = 160;
 const GB_HEIGHT: u32 = 144;
@@ -25,7 +26,6 @@ const SCALE: u32 = 4;
 const FRAME_T_CYCLES: u64 = 70_224;
 const FRAME_DURATION: Duration = Duration::from_nanos(16_742_706);
 const GB_CLOCK_HZ: u64 = 4_194_304;
-const AUDIO_SAMPLE_RATE: u64 = 44_100;
 
 fn rgb555_to_rgb888(color: u16) -> (u8, u8, u8) {
     let r5 = ((color >> 10) & 0x1F) as u8;
@@ -145,7 +145,6 @@ fn main() {
     // Emulation clocks
     let mut t_cycles: u64 = 0;
     let mut m_cycles: u64 = 0;
-    let mut audio_sample_accumulator: u64 = 0;
 
     let mut next_frame_time = Instant::now() + FRAME_DURATION;
     let mut next_event_poll = Instant::now();
@@ -155,6 +154,9 @@ fn main() {
     // Audio Setup
     let audio_system = AudioSystem::new();
     let mut producer = audio_system.producer;
+    let audio_sample_rate = audio_system.sample_rate as u64;
+    let mut audio_sample_accumulator = 0u64;
+    let mut audio_batch = Vec::with_capacity(256);
 
     'emulation: loop {
         t_cycles += 1;
@@ -258,7 +260,7 @@ fn main() {
         cpu.bus.irq_cycle();
         
         // APU: every T-cycle
-        cpu.bus.apu.tick();
+        cpu.bus.apu.cycle();
         
         // CPU: one machine cycle every 4 T-cycles
         if t_cycles % 4 == 0 {
@@ -290,15 +292,20 @@ fn main() {
         }
 
         // Audio: generate samples at 44.1 kHz
-        audio_sample_accumulator += AUDIO_SAMPLE_RATE;
+        audio_sample_accumulator += audio_sample_rate;
 
         if audio_sample_accumulator >= GB_CLOCK_HZ {
             audio_sample_accumulator -= GB_CLOCK_HZ;
 
             let samples = cpu.bus.apu.render_samples(1);
+            audio_batch.extend(samples);
+        }
 
-            for sample in samples {
-                let _ = producer.try_push(sample);
+        if audio_batch.len() >= 256 {
+            for sample in audio_batch.drain(..) {
+                if producer.try_push(sample).is_err() {
+                    eprintln!("Audio buffer full!");
+                }
             }
         }
     }

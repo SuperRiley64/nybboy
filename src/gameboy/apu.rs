@@ -29,6 +29,7 @@ pub struct Channel3State {
 }
 
 pub struct Channel4State {
+    pub period_counter: u32,
     pub length_timer: u16,
     pub envelope_timer: u16,
     pub current_volume: u8,
@@ -67,6 +68,9 @@ pub struct Apu {
 
     pub mix_buffer: Vec<i16>,
     pub wave_clock_counter: u8,
+
+    pub frame_sequencer_counter: u16,
+    pub frame_sequencer_step: u8,
 }
 
 impl Apu {
@@ -94,6 +98,9 @@ impl Apu {
             aud4poly: 0,
             aud4go: 0,
             wave_ram: [0; 16],
+
+            frame_sequencer_counter: 0,
+            frame_sequencer_step: 0,
 
             channel1_state: Channel1State {
                 period_counter: 0,
@@ -126,8 +133,9 @@ impl Apu {
                 length_timer: 0,
                 envelope_timer: 0,
                 current_volume: 0,
-                lfsr_state: 0,
                 is_active: false,
+                period_counter: 0,
+                lfsr_state: 0x7FFF,
             },
 
             mix_buffer: Vec::new(),
@@ -135,7 +143,7 @@ impl Apu {
         }
     }
 
-    pub fn tick(&mut self) {
+    pub fn cycle(&mut self) {
         if self.audena & 0x80 == 0 {
             return;
         }
@@ -174,19 +182,87 @@ impl Apu {
             }
         }
 
-        // --- Channel 3 ---
-        self.wave_clock_counter += 1;
-        if self.wave_clock_counter == 2 {
-            if self.aud3ena & 0x80 != 0 {
-                self.channel3_state.period_counter += 1;
-                if self.channel3_state.period_counter >= self.channel3_state.period {
-                    self.channel3_state.period_counter = 0;
-                    if self.channel3_state.length_timer > 0 {
-                        self.channel3_state.length_timer -= 1;
-                    }
-                }
+        // Channel 3: Wave
+        if self.channel3_state.is_active {
+            let frequency =
+                (((self.aud3high as u16) & 0x07) << 8)
+                | self.aud3low as u16;
+
+            let period = (2048 - frequency) * 2;
+            self.channel3_state.period = period;
+
+            if self.channel3_state.period_counter == 0 {
+                self.channel3_state.period_counter = period;
+                self.channel3_state.wave_index =
+                    (self.channel3_state.wave_index + 1) & 0x1F;
+            } else {
+                self.channel3_state.period_counter -= 1;
             }
-            self.wave_clock_counter = 0;
+        }
+
+        // Channel 4: Noise
+        if self.channel4_state.is_active {
+            let divisor_code = (self.aud4poly & 0x07) as u32;
+            let clock_shift = ((self.aud4poly >> 4) & 0x0F) as u32;
+
+            let divisor = match divisor_code {
+                0 => 8,
+                n => n * 16,
+            };
+
+            let period = divisor << clock_shift;
+
+            if self.channel4_state.period_counter == 0 {
+                self.channel4_state.period_counter = period;
+
+                // LFSR feedback: XOR bits 0 and 1.
+                let feedback =
+                    (self.channel4_state.lfsr_state
+                        ^ (self.channel4_state.lfsr_state >> 1))
+                        & 1;
+
+                self.channel4_state.lfsr_state >>= 1;
+                self.channel4_state.lfsr_state |= feedback << 14;
+
+                // NR43 bit 3: 7-bit LFSR mode.
+                if self.aud4poly & 0x08 != 0 {
+                    self.channel4_state.lfsr_state &= !(1 << 6);
+                    self.channel4_state.lfsr_state |= feedback << 6;
+                }
+            } else {
+                self.channel4_state.period_counter -= 1;
+            }
+        }
+
+        // Frame sequencer: advances at 512 Hz.
+        // One step every 8192 Game Boy T-cycles.
+        self.frame_sequencer_counter += 1;
+
+        if self.frame_sequencer_counter >= 8192 {
+            self.frame_sequencer_counter = 0;
+            self.frame_sequencer_step =
+                (self.frame_sequencer_step + 1) & 7;
+
+            // Envelope clocks on frame sequencer step 7.
+            if self.frame_sequencer_step == 7 {
+                Self::clock_envelope(
+                    self.aud1env,
+                    &mut self.channel1_state.current_volume,
+                    &mut self.channel1_state.envelope_timer,
+                );
+
+                Self::clock_envelope(
+                    self.aud2env,
+                    &mut self.channel2_state.current_volume,
+                    &mut self.channel2_state.envelope_timer,
+                );
+
+                Self::clock_envelope(
+                    self.aud4env,
+                    &mut self.channel4_state.current_volume,
+                    &mut self.channel4_state.envelope_timer,
+                );
+            }
         }
     }
 
@@ -194,21 +270,48 @@ impl Apu {
         self.mix_buffer.clear();
         self.mix_buffer.reserve(count);
 
+        if self.audena & 0x80 == 0 {
+            return vec![0; count];
+        }
+
+        // NR50: left volume = bits 4-6, right volume = bits 0-2.
+        // Mono output: average the two volume settings.
+        let left_volume = ((self.audvol >> 4) & 0x07) as f32;
+        let right_volume = (self.audvol & 0x07) as f32;
+        let master_volume = ((left_volume + right_volume) / 2.0 + 1.0) / 8.0;
+
         for _ in 0..count {
             let mut sample_sum: i32 = 0;
+            let mut active_channels = 0;
 
-            sample_sum += self.get_channel1_sample() as i32;
-            sample_sum += self.get_channel2_sample() as i32;
-            sample_sum += self.get_channel3_sample() as i32;
-            sample_sum += self.get_channel4_sample() as i32;
+            if self.channel1_state.is_active {
+                sample_sum += self.get_channel1_sample() as i32;
+                active_channels += 1;
+            }
 
-            let volume_scale = if self.audvol == 0 {
-                1.0
+            if self.channel2_state.is_active {
+                sample_sum += self.get_channel2_sample() as i32;
+                active_channels += 1;
+            }
+
+            if self.channel3_state.is_active {
+                sample_sum += self.get_channel3_sample() as i32;
+                active_channels += 1;
+            }
+
+            if self.channel4_state.is_active {
+                sample_sum += self.get_channel4_sample() as i32;
+                active_channels += 1;
+            }
+
+            let sample = if active_channels > 0 {
+                sample_sum as f32 / active_channels as f32
             } else {
-                (self.audvol + 1) as f32 / 8.0
+                0.0
             };
 
-            let final_sample = (sample_sum as f32 * volume_scale) as i16;
+            // Keep some headroom.
+            let final_sample = (sample * master_volume * 0.8) as i16;
             self.mix_buffer.push(final_sample);
         }
 
@@ -259,38 +362,86 @@ impl Apu {
         if high { volume } else { -volume }
     }
 
-    fn get_channel3_sample(&mut self) -> i16 {
-        /*if self.aud3ena & 0x80 == 0 {
+    fn get_channel3_sample(&self) -> i16 {
+        if self.aud3ena & 0x80 == 0 || !self.channel3_state.is_active {
             return 0;
         }
 
-        let sample_byte = self.wave_ram[self.channel3_state.wave_index % 16];
-        let sample = (sample_byte >> 4) as i16;
+        // NR32 bits 6-5: output level.
+        // 00 = mute, 01 = 100%, 10 = 50%, 11 = 25%.
+        let volume = (self.aud3level >> 5) & 0x03;
 
-        self.channel3_state.wave_index += 1;
-        
-        self.channel3_state.period_counter += 1;
-        if self.channel3_state.period_counter >= self.channel3_state.period {
-            self.channel3_state.period_counter = 0;
-            if self.channel3_state.length_timer > 0 {
-                self.channel3_state.length_timer -= 1;
-            }
+        if volume == 0 {
+            return 0;
         }
 
-        sample*/
-        0
+        // 32 samples, two 4-bit samples per byte.
+        let index = self.channel3_state.wave_index & 0x1F;
+        let sample_byte = self.wave_ram[index / 2];
+
+        let sample = if index & 1 == 0 {
+            sample_byte >> 4
+        } else {
+            sample_byte & 0x0F
+        };
+
+        // Convert unsigned 4-bit PCM (0–15) to centered audio.
+        let sample = sample as i16 - 8;
+
+        // NR32: 100%, 50%, or 25%.
+        let sample = sample >> (volume - 1);
+
+        sample * 1000
     }
 
-    fn get_channel4_sample(&mut self) -> i16 {
-        /*
-        // Simple LFSR noise
-        let bit = (self.channel4_state.lfsr_state & 0x8000) != 0;
-        
-        if bit {
-            self.channel4_state.current_volume as i16
+    fn get_channel4_sample(&self) -> i16 {
+        if !self.channel4_state.is_active
+            || self.aud4env & 0xF8 == 0
+        {
+            return 0;
+        }
+
+        let volume = self.channel4_state.current_volume as i16;
+
+        if self.channel4_state.lfsr_state & 1 == 0 {
+            volume * 1000
         } else {
-            0
-        }*/
-        0
+            -volume * 1000
+        }
+    }
+
+    fn clock_envelope(
+    register: u8,
+    current_volume: &mut u8,
+    envelope_timer: &mut u16,
+    ) {
+        let period = (register & 0x07) as u16;
+
+        // Period zero means automatic envelope changes are disabled.
+        if period == 0 || *envelope_timer == 0 {
+            return;
+        }
+
+        if *envelope_timer > 1 {
+            *envelope_timer -= 1;
+            return;
+        }
+
+        // Reload the envelope timer.
+        *envelope_timer = period;
+
+        let increase = register & 0x08 != 0;
+
+        if increase {
+            if *current_volume < 15 {
+                *current_volume += 1;
+            } else {
+                *envelope_timer = 0;
+            }
+        } else if *current_volume > 0 {
+            *current_volume -= 1;
+        } else {
+            *envelope_timer = 0;
+        }
     }
 }
