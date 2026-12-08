@@ -144,15 +144,39 @@ impl Bus {
 
         // APU Registers
         // TODO: Move APU state handling to apu.rs
-        if address == 0xFF10 { self.apu.aud1sweep = value; return; }
+        if address == 0xFF10 {
+            let old_negate = self.apu.aud1sweep & 0x08 != 0;
+            let new_negate = value & 0x08 != 0;
+
+            // Switching from negate to addition after a negate
+            // calculation has occurred disables channel 1.
+            if old_negate
+                && !new_negate
+                && self.apu.channel1_state.sweep_negate_used
+            {
+                self.apu.channel1_state.is_active = false;
+            }
+
+            self.apu.aud1sweep = value & 0x7F;
+            return;
+        } // NR10
         if address == 0xFF11 { self.apu.aud1len = value; return; }
-        if address == 0xFF12 { self.apu.aud1env = value; return; }
+        if address == 0xFF12 {
+            self.apu.aud1env = value;
+
+            // DAC disabled when upper five bits are zero.
+            if value & 0xF8 == 0 {
+                self.apu.channel1_state.is_active = false;
+            }
+
+            return;
+        } // NR12: Channel 1 DAC
         if address == 0xFF13 { self.apu.aud1low = value; return; }
         // Channel 1: NR14
         if address == 0xFF14 {
             self.apu.aud1high = value;
 
-            if value & 0x80 != 0 && self.apu.audena & 0x80 != 0 {
+            if value & 0x80 != 0 && self.apu.audena & 0x80 != 0 && self.apu.aud1env & 0xF8 != 0 {
                 let frequency =
                     (((value & 0x07) as u16) << 8)
                     | self.apu.aud1low as u16;
@@ -165,9 +189,32 @@ impl Bus {
                     self.apu.aud1env >> 4;
                 self.apu.channel1_state.length_timer =
                     64 - (self.apu.aud1len & 0x3F) as u16;
+
+                // Initialize sweep
+                let frequency =
+                    (((self.apu.aud1high & 0x07) as u16) << 8)
+                    | self.apu.aud1low as u16;
+
+                let pace = (self.apu.aud1sweep >> 4) & 0x07;
+                let shift = self.apu.aud1sweep & 0x07;
+
+                self.apu.channel1_state.sweep_shadow_frequency = frequency;
+
+                self.apu.channel1_state.sweep_timer = if pace == 0 {
+                    8
+                } else {
+                    pace
+                };
+
+                self.apu.channel1_state.sweep_enabled = pace != 0 || shift != 0;
+                self.apu.channel1_state.sweep_negate_used = false;
+
+                // Initial overflow check when shift is nonzero.
+                if shift != 0 {
+                    let _ = self.apu.calculate_sweep();
+                }
             }
-
-
+            
             self.apu.channel1_state.current_volume =
                 self.apu.aud1env >> 4;
 
@@ -177,13 +224,21 @@ impl Bus {
             return;
         }
         if address == 0xFF16 { self.apu.aud2len = value; return; }
-        if address == 0xFF17 { self.apu.aud2env = value; return; }
+        if address == 0xFF17 {
+            self.apu.aud2env = value;
+
+            if value & 0xF8 == 0 {
+                self.apu.channel2_state.is_active = false;
+            }
+
+            return;
+        } // NR22: Channel 2 DAC
         if address == 0xFF18 { self.apu.aud2low = value; return; }
         // Channel 2: NR24
         if address == 0xFF19 {
             self.apu.aud2high = value;
 
-            if value & 0x80 != 0 && self.apu.audena & 0x80 != 0 {
+            if value & 0x80 != 0 && self.apu.audena & 0x80 != 0 && self.apu.aud2env & 0xF8 != 0 {
                 let frequency =
                     (((value & 0x07) as u16) << 8)
                     | self.apu.aud2low as u16;
@@ -206,7 +261,6 @@ impl Bus {
 
             return;
         }
-        // NR30: Wave Channel DAC Enable
         if address == 0xFF1A {
             self.apu.aud3ena = value & 0x80;
 
@@ -215,7 +269,7 @@ impl Bus {
             }
 
             return;
-        }
+        } // NR30: Channel 3 DAC
         if address == 0xFF1B { self.apu.aud3len = value; return; }
         if address == 0xFF1C { self.apu.aud3level = value; return; }
         if address == 0xFF1D { self.apu.aud3low = value; return; }
@@ -249,7 +303,7 @@ impl Bus {
             self.apu.aud4len = value;
             return;
         }
-        // NR42: Channel 4 envelope
+        // NR42: Channel 4 envelope/DAC
         if address == 0xFF21 {
             self.apu.aud4env = value;
 
@@ -298,13 +352,6 @@ impl Bus {
 
             self.apu.channel4_state.envelope_timer =
                 (self.apu.aud4env & 0x07) as u16;
-
-            eprintln!(
-                "NR34: value={:02X}, enabled={}, active={}",
-                value,
-                self.apu.audena,
-                self.apu.channel4_state.is_active
-            );
 
             return;
         }

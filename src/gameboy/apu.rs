@@ -1,18 +1,18 @@
 pub struct Channel1State {
     pub period_counter: u16,
-    pub current_period: u16,
     pub length_timer: u16,
     pub envelope_timer: u16,
     pub current_volume: u8,
-    pub period_reg: u16,
-    pub sample_clock: u32,
     pub duty_position: u8,
     pub is_active: bool,
+    pub sweep_timer: u8,
+    pub sweep_shadow_frequency: u16,
+    pub sweep_enabled: bool,
+    pub sweep_negate_used: bool,
 }
 
 pub struct Channel2State {
     pub period_counter: u16,
-    pub period: u16,
     pub length_timer: u16,
     pub envelope_timer: u16,
     pub current_volume: u8,
@@ -104,18 +104,18 @@ impl Apu {
 
             channel1_state: Channel1State {
                 period_counter: 0,
-                current_period: 0,
                 length_timer: 0,
                 envelope_timer: 0,
                 current_volume: 0,
-                period_reg: 0,
-                sample_clock: 0,
                 duty_position: 0,
                 is_active: false,
+                sweep_timer: 0,
+                sweep_shadow_frequency: 0,
+                sweep_enabled: false,
+                sweep_negate_used: false,
             },
             channel2_state: Channel2State {
                 period_counter: 0,
-                period: 0,
                 length_timer: 0,
                 envelope_timer: 0,
                 current_volume: 0,
@@ -148,7 +148,7 @@ impl Apu {
             return;
         }
 
-        // Channel 1: Pulse with sweep
+        // Channel 1: Pulse
         if self.channel1_state.is_active {
             let frequency =
                 (((self.aud1high & 0x07) as u16) << 8)
@@ -263,60 +263,111 @@ impl Apu {
                     &mut self.channel4_state.envelope_timer,
                 );
             }
+
+            // Sweep clocks in frame sequencer steps 2 and 6.
+            if self.frame_sequencer_step == 2 ||
+                self.frame_sequencer_step == 6 {
+                    self.clock_sweep();
+            }
+
+            // Length counters clock on steps 0, 2, 4, and 6.
+            if self.frame_sequencer_step % 2 == 0 {
+
+                // Channel 1: Pulse 1 (NR14 bit 6)
+                if self.aud1high & 0x40 != 0
+                    && self.channel1_state.length_timer > 0
+                {
+                    self.channel1_state.length_timer -= 1;
+
+                    if self.channel1_state.length_timer == 0 {
+                        self.channel1_state.is_active = false;
+                    }
+                }
+
+                // Channel 2: Pulse 2 (NR24 bit 6)
+                if self.aud2high & 0x40 != 0
+                    && self.channel2_state.length_timer > 0
+                {
+                    self.channel2_state.length_timer -= 1;
+
+                    if self.channel2_state.length_timer == 0 {
+                        self.channel2_state.is_active = false;
+                    }
+                }
+
+                // Channel 3: Wave (NR34 bit 6)
+                if self.aud3high & 0x40 != 0
+                    && self.channel3_state.length_timer > 0
+                {
+                    self.channel3_state.length_timer -= 1;
+
+                    if self.channel3_state.length_timer == 0 {
+                        self.channel3_state.is_active = false;
+                    }
+                }
+
+                // Channel 4: Noise (NR44 bit 6)
+                if self.aud4go & 0x40 != 0
+                    && self.channel4_state.length_timer > 0
+                {
+                    self.channel4_state.length_timer -= 1;
+
+                    if self.channel4_state.length_timer == 0 {
+                        self.channel4_state.is_active = false;
+                    }
+                }
+            }
         }
     }
 
+    
     pub fn render_samples(&mut self, count: usize) -> Vec<i16> {
         self.mix_buffer.clear();
-        self.mix_buffer.reserve(count);
+        self.mix_buffer.reserve(count * 2);
 
         if self.audena & 0x80 == 0 {
-            return vec![0; count];
+            return vec![0; count * 2];
         }
 
-        // NR50: left volume = bits 4-6, right volume = bits 0-2.
-        // Mono output: average the two volume settings.
         let left_volume = ((self.audvol >> 4) & 0x07) as f32;
         let right_volume = (self.audvol & 0x07) as f32;
-        let master_volume = ((left_volume + right_volume) / 2.0 + 1.0) / 8.0;
+
+        let left_gain = (left_volume + 1.0) / 8.0;
+        let right_gain = (right_volume + 1.0) / 8.0;
 
         for _ in 0..count {
-            let mut sample_sum: i32 = 0;
-            let mut active_channels = 0;
+            let samples = [
+                if self.channel1_state.is_active { self.get_channel1_sample() as i32 } else { 0 },
+                if self.channel2_state.is_active { self.get_channel2_sample() as i32 } else { 0 },
+                if self.channel3_state.is_active { self.get_channel3_sample() as i32 } else { 0 },
+                if self.channel4_state.is_active { self.get_channel4_sample() as i32 } else { 0 },
+            ];
 
-            if self.channel1_state.is_active {
-                sample_sum += self.get_channel1_sample() as i32;
-                active_channels += 1;
+            let mut left = 0;
+            let mut right = 0;
+
+            for (i, sample) in samples.iter().enumerate() {
+                // NR51 bits 4-7: left channel routing.
+                if self.audterm & (1 << (i + 4)) != 0 {
+                    left += sample;
+                }
+
+                // NR51 bits 0-3: right channel routing.
+                if self.audterm & (1 << i) != 0 {
+                    right += sample;
+                }
             }
-
-            if self.channel2_state.is_active {
-                sample_sum += self.get_channel2_sample() as i32;
-                active_channels += 1;
-            }
-
-            if self.channel3_state.is_active {
-                sample_sum += self.get_channel3_sample() as i32;
-                active_channels += 1;
-            }
-
-            if self.channel4_state.is_active {
-                sample_sum += self.get_channel4_sample() as i32;
-                active_channels += 1;
-            }
-
-            let sample = if active_channels > 0 {
-                sample_sum as f32 / active_channels as f32
-            } else {
-                0.0
-            };
 
             // Keep some headroom.
-            let final_sample = (sample * master_volume * 0.8) as i16;
-            self.mix_buffer.push(final_sample);
-        }
+            let left_output = (left as f32 * left_gain * 0.2) as i16;
+            let right_output = (right as f32 * right_gain * 0.2) as i16;
 
+            self.mix_buffer.push(left_output);
+            self.mix_buffer.push(right_output);
+        }
         self.mix_buffer.clone()
     }
+
 
     fn get_channel1_sample(&self) -> i16 {
         if !self.channel1_state.is_active {
@@ -442,6 +493,66 @@ impl Apu {
             *current_volume -= 1;
         } else {
             *envelope_timer = 0;
+        }
+    }
+
+    pub fn calculate_sweep(&mut self) -> Option<u16> {
+        let sweep_reg = self.aud1sweep;
+
+        let shift = (sweep_reg & 0x07) as u32;
+        let negate = sweep_reg & 0x08 != 0;
+
+        let frequency = self.channel1_state.sweep_shadow_frequency;
+
+        let delta = frequency >> shift;
+
+        let new_frequency = if negate {
+            self.channel1_state.sweep_negate_used = true;
+            frequency as i32 - delta as i32
+        } else {
+            frequency as i32 + delta as i32
+        };
+
+        if !(0..=2047).contains(&new_frequency) {
+            self.channel1_state.is_active = false;
+            return None;
+        }
+
+        Some(new_frequency as u16)
+    }
+
+    fn clock_sweep(&mut self) {
+        let sweep_reg = self.aud1sweep;
+
+        let pace = (sweep_reg >> 4) & 0x07;
+        let shift = sweep_reg & 0x07;
+
+        if self.channel1_state.sweep_timer > 0 {
+            self.channel1_state.sweep_timer -= 1;
+        }
+
+        if self.channel1_state.sweep_timer == 0 {
+            self.channel1_state.sweep_timer = if pace == 0 {
+                8
+            } else {
+                pace
+            };
+
+            if self.channel1_state.sweep_enabled && pace != 0 {
+                if shift != 0 {
+                    if let Some(new_frequency) = self.calculate_sweep() {
+                        self.channel1_state.sweep_shadow_frequency = new_frequency;
+
+                        self.aud1low = new_frequency as u8;
+                        self.aud1high =
+                            (self.aud1high & 0xF8) |
+                            ((new_frequency >> 8) as u8);
+
+                        // Check for a second overflow after applying the result.
+                        let _ = self.calculate_sweep();
+                    }
+                }
+            }
         }
     }
 }

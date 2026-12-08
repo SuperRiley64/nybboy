@@ -156,7 +156,7 @@ fn main() {
     let mut producer = audio_system.producer;
     let audio_sample_rate = audio_system.sample_rate as u64;
     let mut audio_sample_accumulator = 0u64;
-    let mut audio_batch = Vec::with_capacity(256);
+    let mut audio_batch = Vec::with_capacity(512);
 
     'emulation: loop {
         t_cycles += 1;
@@ -291,17 +291,17 @@ fn main() {
             }
         }
 
-        // Audio: generate samples at 44.1 kHz
+        // Audio: generate samples at the device's sample rate
         audio_sample_accumulator += audio_sample_rate;
 
         if audio_sample_accumulator >= GB_CLOCK_HZ {
             audio_sample_accumulator -= GB_CLOCK_HZ;
 
             let samples = cpu.bus.apu.render_samples(1);
-            audio_batch.extend(samples);
+            audio_batch.extend_from_slice(&samples);
         }
 
-        if audio_batch.len() >= 256 {
+        if audio_batch.len() >= 512 {
             for sample in audio_batch.drain(..) {
                 if producer.try_push(sample).is_err() {
                     eprintln!("Audio buffer full!");
