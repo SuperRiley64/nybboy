@@ -296,15 +296,19 @@ pub struct MBC1 {
 
     // External RAM access control.
     pub ram_enabled: bool,
+
+    // Whether to save the Cartridge RAM to a file
+    pub has_battery: bool,
 }
 
 impl MBC1 {
-    pub fn new() -> Self {
+    pub fn new(battery :bool) -> Self {
         Self {
             rom_bank: 0x01,
             bank_upper: 0x00,
             mode: 0x00,
             ram_enabled: false,
+            has_battery: battery,
         }
     }
 
