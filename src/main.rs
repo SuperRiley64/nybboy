@@ -310,5 +310,8 @@ fn main() {
         }
     }
     
+    // Save the cartridge's RAM to a file
+    cpu.bus.cartridge.save_game();
+
     println!("Emulator exited");
 }

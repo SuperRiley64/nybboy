@@ -1,6 +1,6 @@
 
 use std::fs;
-use std::io::{Error, ErrorKind, Result};
+use std::io::{Error, ErrorKind, Result, Write};
 
 const ROM_BANK_SIZE: usize = 0x4000;
 const RAM_BANK_SIZE: usize = 0x2000;
@@ -17,6 +17,10 @@ pub trait Mapper {
     fn read_ram(&self, ram: &[u8], address: u16) -> u8;
 
     fn write_ram(&mut self, ram: &mut [u8], address: u16, value: u8);
+
+    fn save_ram(&self, ram: &[u8], path: &str);
+
+    fn try_load_ram(&mut self, ram: &mut [u8], path: &str);
 }
 
 // ============================================================
@@ -31,6 +35,7 @@ pub struct Cartridge {
     pub cart_type: u8,
     pub rom_size: u8,
     pub ram_size: u8,
+    pub ram_path: String,
 
     pub mapper: Box<dyn Mapper>,
 }
@@ -44,6 +49,7 @@ impl Cartridge {
             cart_type: 0x00,
             rom_size: 0x00,
             ram_size: 0x00,
+            ram_path: "".to_string(),
             mapper: Box::new(NoMapper),
         }
     }
@@ -106,11 +112,14 @@ impl Cartridge {
             // ROM ONLY
             0x00 => Box::new(NoMapper),
 
-            // ROM + RAM
+            // 2-Bank ROM or ROM with RAM
             0x08 | 0x09 => Box::new(NoMapper),
 
-            // MBC1
-            0x01 | 0x02 | 0x03 => Box::new(MBC1::new()),
+            // MBC1 with or without RAM
+            0x01 | 0x02 => Box::new(MBC1::new(false)),
+
+            // MBC1 with battery-backed RAM
+            0x03 => Box::new(MBC1::new(true)),
 
             _ => {
                 return Err(Error::new(
@@ -130,6 +139,18 @@ impl Cartridge {
         self.rom_size = rom_size;
         self.ram_size = ram_size;
         self.mapper = mapper;
+
+        // Try to load the RAM from the ROM file with the extension .sav instead of .gb
+        if cart_type == 0x03 { // MBC1 with battery-backed RAM
+            // This finds the LAST dot to avoid breaking on folder names
+            let path_str = path.to_string();
+            let last_dot_index = path_str.rfind('.').unwrap_or(0);
+            let stem = &path_str[..last_dot_index];
+
+            self.ram_path = format!("{}.sav", stem);
+
+            self.mapper.try_load_ram(&mut self.ram, &self.ram_path);
+        }
 
         let title_string = String::from_utf8_lossy(&self.title);
         let title_string = title_string.trim_matches('\0');
@@ -231,6 +252,10 @@ println!(
             _ => {}
         }
     }
+
+    pub fn save_game(&mut self) {
+        self.mapper.save_ram(&self.ram, &self.ram_path);
+    }
 }
 
 // ============================================================
@@ -275,6 +300,21 @@ impl Mapper for NoMapper {
         let index = offset % ram.len();
 
         ram[index] = value;
+    }
+
+    fn save_ram(&self, ram: &[u8], path: &str) {
+        if let Ok(mut file) = fs::File::create(path) {
+            let mut writer = std::io::BufWriter::new(file);
+            writer.write_all(ram).unwrap();
+            writer.flush().unwrap();
+        }
+    }
+
+    fn try_load_ram(&mut self, ram: &mut [u8], path: &str) {
+        if let Ok(data) = fs::read(path) {
+            let len = data.len().min(ram.len());
+            ram[..len].copy_from_slice(&data[..len]);
+        }
     }
 }
 
@@ -446,5 +486,20 @@ impl Mapper for MBC1 {
         let index = (bank * RAM_BANK_SIZE + offset) % ram.len();
 
         ram[index] = value;
+    }
+
+    fn save_ram(&self, ram: &[u8], path: &str) {
+        if let Ok(mut file) = fs::File::create(path) {
+            let mut writer = std::io::BufWriter::new(file);
+            writer.write_all(ram).unwrap();
+            writer.flush().unwrap();
+        }
+    }
+
+    fn try_load_ram(&mut self, ram: &mut [u8], path: &str) {
+        if let Ok(data) = fs::read(path) {
+            let len = data.len().min(ram.len());
+            ram[..len].copy_from_slice(&data[..len]);
+        }
     }
 }
