@@ -4,6 +4,7 @@
 
 mod tests {
     use crate::gameboy::cpu::CPU;
+    use crate::gameboy::apu::Apu;
 
     fn setup_cpu() -> CPU {
         CPU::new()
@@ -18,6 +19,43 @@ mod tests {
         cpu.cycle(); 
         while cpu.cycles > 0 {
             cpu.cycle();
+        }
+    }
+
+    #[test]
+    fn apu_register_readback_masks() {
+        let mut apu = Apu::new();
+
+        apu.write(0xFF26, 0x80); // Power on
+
+        let registers = [
+            (0xFF10, 0x80),
+            (0xFF11, 0x3F),
+            (0xFF12, 0x00),
+            (0xFF14, 0xBF),
+            (0xFF16, 0x3F),
+            (0xFF17, 0x00),
+            (0xFF19, 0xBF),
+            (0xFF1A, 0x7F),
+            (0xFF1C, 0x9F),
+            (0xFF1E, 0xBF),
+            (0xFF20, 0xFF),
+            (0xFF23, 0xBF),
+            (0xFF24, 0x00),
+            (0xFF25, 0x00),
+        ];
+
+        for (address, mask) in registers {
+            for value in 0..=255u8 {
+                apu.write(address, value);
+                let actual = apu.read(address);
+                let expected = mask | value;
+
+                assert_eq!(
+                    actual, expected,
+                    "Register {address:#06X}, wrote {value:#04X}, expected {expected:#04X}, got {actual:#04X}"
+                );
+            }
         }
     }
 

@@ -304,7 +304,7 @@ fn main() {
         if audio_batch.len() >= 512 {
             for sample in audio_batch.drain(..) {
                 if producer.try_push(sample).is_err() {
-                    eprintln!("Audio buffer full!");
+                    //eprintln!("Audio buffer full!");
                 }
             }
         }

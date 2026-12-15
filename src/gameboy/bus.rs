@@ -30,6 +30,11 @@ impl Bus {
 
     // Reads the correct data from the memory map
     pub fn read(&self, address: u16) -> u8 {
+        // Unused APU registers
+        if (0xFF27..=0xFF2F).contains(&address) {
+            return 0xFF;
+        }
+
         // Cartridge Memory
         if address <= 0x3FFF { return self.cartridge.read(address); } // ROM bank 00 space
         if address > 0x3FFF && address <= 0x7FFF { return self.cartridge.read(address); } // ROM bank 00 space
@@ -56,28 +61,13 @@ impl Bus {
         if address == 0xFF07 { return self.timer.control_reg; } // Timer Control Register
 
         // APU Registers
-        if address == 0xFF10 { return self.apu.aud1sweep; }
-        if address == 0xFF11 { return self.apu.aud1len; }
-        if address == 0xFF12 { return self.apu.aud1env; }
-        if address == 0xFF13 { return self.apu.aud1low; }
-        if address == 0xFF14 { return self.apu.aud1high; }
-        if address == 0xFF16 { return self.apu.aud2len; }
-        if address == 0xFF17 { return self.apu.aud2env; }
-        if address == 0xFF18 { return self.apu.aud2low; }
-        if address == 0xFF19 { return self.apu.aud2high; }
-        if address == 0xFF1A { return self.apu.aud3ena; }
-        if address == 0xFF1B { return self.apu.aud3len; }
-        if address == 0xFF1C { return self.apu.aud3level; }
-        if address == 0xFF1D { return self.apu.aud3low; }
-        if address == 0xFF1E { return self.apu.aud3high; }
-        if address == 0xFF20 { return self.apu.aud4len; }
-        if address == 0xFF21 { return self.apu.aud4env; }
-        if address == 0xFF22 { return self.apu.aud4poly; }
-        if address == 0xFF23 { return self.apu.aud4go; }
-        if address == 0xFF24 { return self.apu.audvol; }
-        if address == 0xFF25 { return self.apu.audterm; }
-        if address == 0xFF26 { return self.apu.audena; }
+        
+        // APU Registers
+        if (0xFF10..=0xFF26).contains(&address) {
+            return self.apu.read(address);
+        }
 
+        // Input Register
         if address == 0xFF0F { 
             return self.memory[0xFF0F] | 0xE0;
         }
@@ -97,7 +87,7 @@ impl Bus {
         if address == 0xFF4B { return self.ppu.wx; }
         
         // Wave RAM
-        if address >= 0xFF30 && address <= 0xFF3F {
+        if (0xFF30..=0xFF3F).contains(&address) {
             return self.apu.wave_ram[(address - 0xFF30) as usize];
         }
 
@@ -115,6 +105,11 @@ impl Bus {
     }
 
     pub fn write(&mut self, address: u16, value: u8) {
+        // Unused APU registers
+        if (0xFF27..=0xFF2F).contains(&address) {
+            return;
+        }
+
         // Cartridge ROM area: mapper control writes
         if address <= 0x7FFF {
             self.cartridge.write(address, value);
@@ -143,231 +138,8 @@ impl Bus {
         if address == 0xFF07 { self.timer.control_reg = value; } // Timer Control Register
 
         // APU Registers
-        // TODO: Move APU state handling to apu.rs
-        if address == 0xFF10 {
-            let old_negate = self.apu.aud1sweep & 0x08 != 0;
-            let new_negate = value & 0x08 != 0;
-
-            // Switching from negate to addition after a negate
-            // calculation has occurred disables channel 1.
-            if old_negate
-                && !new_negate
-                && self.apu.channel1_state.sweep_negate_used
-            {
-                self.apu.channel1_state.is_active = false;
-            }
-
-            self.apu.aud1sweep = value & 0x7F;
-            return;
-        } // NR10
-        if address == 0xFF11 { self.apu.aud1len = value; return; }
-        if address == 0xFF12 {
-            self.apu.aud1env = value;
-
-            // DAC disabled when upper five bits are zero.
-            if value & 0xF8 == 0 {
-                self.apu.channel1_state.is_active = false;
-            }
-
-            return;
-        } // NR12: Channel 1 DAC
-        if address == 0xFF13 { self.apu.aud1low = value; return; }
-        // Channel 1: NR14
-        if address == 0xFF14 {
-            self.apu.aud1high = value;
-
-            if value & 0x80 != 0 && self.apu.audena & 0x80 != 0 && self.apu.aud1env & 0xF8 != 0 {
-                let frequency =
-                    (((value & 0x07) as u16) << 8)
-                    | self.apu.aud1low as u16;
-
-                self.apu.channel1_state.is_active = true;
-                self.apu.channel1_state.duty_position = 0;
-                self.apu.channel1_state.period_counter =
-                    (2048 - frequency) * 4;
-                self.apu.channel1_state.current_volume =
-                    self.apu.aud1env >> 4;
-                self.apu.channel1_state.length_timer =
-                    64 - (self.apu.aud1len & 0x3F) as u16;
-
-                // Initialize sweep
-                let frequency =
-                    (((self.apu.aud1high & 0x07) as u16) << 8)
-                    | self.apu.aud1low as u16;
-
-                let pace = (self.apu.aud1sweep >> 4) & 0x07;
-                let shift = self.apu.aud1sweep & 0x07;
-
-                self.apu.channel1_state.sweep_shadow_frequency = frequency;
-
-                self.apu.channel1_state.sweep_timer = if pace == 0 {
-                    8
-                } else {
-                    pace
-                };
-
-                self.apu.channel1_state.sweep_enabled = pace != 0 || shift != 0;
-                self.apu.channel1_state.sweep_negate_used = false;
-
-                // Initial overflow check when shift is nonzero.
-                if shift != 0 {
-                    let _ = self.apu.calculate_sweep();
-                }
-            }
-            
-            self.apu.channel1_state.current_volume =
-                self.apu.aud1env >> 4;
-
-            self.apu.channel1_state.envelope_timer =
-                (self.apu.aud1env & 0x07) as u16;
-
-            return;
-        }
-        if address == 0xFF16 { self.apu.aud2len = value; return; }
-        if address == 0xFF17 {
-            self.apu.aud2env = value;
-
-            if value & 0xF8 == 0 {
-                self.apu.channel2_state.is_active = false;
-            }
-
-            return;
-        } // NR22: Channel 2 DAC
-        if address == 0xFF18 { self.apu.aud2low = value; return; }
-        // Channel 2: NR24
-        if address == 0xFF19 {
-            self.apu.aud2high = value;
-
-            if value & 0x80 != 0 && self.apu.audena & 0x80 != 0 && self.apu.aud2env & 0xF8 != 0 {
-                let frequency =
-                    (((value & 0x07) as u16) << 8)
-                    | self.apu.aud2low as u16;
-
-                self.apu.channel2_state.is_active = true;
-                self.apu.channel2_state.duty_position = 0;
-                self.apu.channel2_state.period_counter =
-                    (2048 - frequency) * 4;
-                self.apu.channel2_state.current_volume =
-                    self.apu.aud2env >> 4;
-                self.apu.channel2_state.length_timer =
-                    64 - (self.apu.aud2len & 0x3F) as u16;
-            }
-
-            self.apu.channel2_state.current_volume =
-                self.apu.aud2env >> 4;
-
-            self.apu.channel2_state.envelope_timer =
-                (self.apu.aud2env & 0x07) as u16;
-
-            return;
-        }
-        if address == 0xFF1A {
-            self.apu.aud3ena = value & 0x80;
-
-            if value & 0x80 == 0 {
-                self.apu.channel3_state.is_active = false;
-            }
-
-            return;
-        } // NR30: Channel 3 DAC
-        if address == 0xFF1B { self.apu.aud3len = value; return; }
-        if address == 0xFF1C { self.apu.aud3level = value; return; }
-        if address == 0xFF1D { self.apu.aud3low = value; return; }
-        // NR34: Channel 3 Frequency High / Trigger
-        if address == 0xFF1E {
-            self.apu.aud3high = value & 0x47;
-
-            if value & 0x80 != 0
-                && self.apu.audena & 0x80 != 0
-                && self.apu.aud3ena & 0x80 != 0
-            {
-                let frequency =
-                    (((value & 0x07) as u16) << 8)
-                    | self.apu.aud3low as u16;
-
-                self.apu.channel3_state.is_active = true;
-                self.apu.channel3_state.wave_index = 0;
-                self.apu.channel3_state.period =
-                    (2048 - frequency) * 2;
-                self.apu.channel3_state.period_counter =
-                    self.apu.channel3_state.period;
-
-                self.apu.channel3_state.length_timer =
-                    256 - self.apu.aud3len as u16;
-            }
-
-            return;
-        }
-        // NR41: Channel 4 length
-        if address == 0xFF20 {
-            self.apu.aud4len = value;
-            return;
-        }
-        // NR42: Channel 4 envelope/DAC
-        if address == 0xFF21 {
-            self.apu.aud4env = value;
-
-            // DAC disabled when upper five bits are zero.
-            if value & 0xF8 == 0 {
-                self.apu.channel4_state.is_active = false;
-            }
-
-            return;
-        }
-        // NR43: Channel 4 polynomial counter
-        if address == 0xFF22 {
-            self.apu.aud4poly = value;
-            return;
-        }
-        // NR44: Channel 4 trigger
-        if address == 0xFF23 {
-            self.apu.aud4go = value & 0x40;
-
-            if value & 0x80 != 0
-                && self.apu.audena & 0x80 != 0
-                && self.apu.aud4env & 0xF8 != 0
-            {
-                self.apu.channel4_state.is_active = true;
-                self.apu.channel4_state.lfsr_state = 0x7FFF;
-                self.apu.channel4_state.current_volume =
-                    self.apu.aud4env >> 4;
-
-                self.apu.channel4_state.length_timer =
-                    64 - (self.apu.aud4len & 0x3F) as u16;
-
-                let divisor_code = (self.apu.aud4poly & 0x07) as u32;
-                let clock_shift = ((self.apu.aud4poly >> 4) & 0x0F) as u32;
-
-                let divisor = match divisor_code {
-                    0 => 8,
-                    n => n * 16,
-                };
-
-                self.apu.channel4_state.period_counter =
-                    divisor << clock_shift;
-            }
-
-            self.apu.channel4_state.current_volume =
-                self.apu.aud4env >> 4;
-
-            self.apu.channel4_state.envelope_timer =
-                (self.apu.aud4env & 0x07) as u16;
-
-            return;
-        }
-        if address == 0xFF24 { self.apu.audvol = value; return; }
-        if address == 0xFF25 { self.apu.audterm = value; return; }
-        // NR52: Audio Master Control
-        if address == 0xFF26 {
-            self.apu.audena = value & 0x80;
-
-            if self.apu.audena == 0 {
-                self.apu.channel1_state.is_active = false;
-                self.apu.channel2_state.is_active = false;
-                self.apu.channel3_state.is_active = false;
-                self.apu.channel4_state.is_active = false;
-            }
-
+        if (0xFF10..=0xFF26).contains(&address) {
+            self.apu.write(address, value);
             return;
         }
 
@@ -420,7 +192,7 @@ impl Bus {
         if address == 0xFF4B { self.ppu.wx = value; return; }
         
         // Wave RAM
-        if address >= 0xFF30 && address <= 0xFF3F {
+        if (0xFF30..=0xFF3F).contains(&address) {
             self.apu.wave_ram[(address - 0xFF30) as usize] = value;
             return;
         }

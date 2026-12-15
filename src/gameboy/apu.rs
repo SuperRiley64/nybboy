@@ -267,7 +267,7 @@ impl Apu {
             // Sweep clocks in frame sequencer steps 2 and 6.
             if self.frame_sequencer_step == 2 ||
                 self.frame_sequencer_step == 6 {
-                    self.clock_sweep();
+                self.clock_sweep();
             }
 
             // Length counters clock on steps 0, 2, 4, and 6.
@@ -316,11 +316,11 @@ impl Apu {
                         self.channel4_state.is_active = false;
                     }
                 }
+
             }
         }
     }
 
-    
     pub fn render_samples(&mut self, count: usize) -> Vec<i16> {
         self.mix_buffer.clear();
         self.mix_buffer.reserve(count * 2);
@@ -367,7 +367,6 @@ impl Apu {
         }
         self.mix_buffer.clone()
     }
-
 
     fn get_channel1_sample(&self) -> i16 {
         if !self.channel1_state.is_active {
@@ -462,9 +461,9 @@ impl Apu {
     }
 
     fn clock_envelope(
-    register: u8,
-    current_volume: &mut u8,
-    envelope_timer: &mut u16,
+        register: u8,
+        current_volume: &mut u8,
+        envelope_timer: &mut u16,
     ) {
         let period = (register & 0x07) as u16;
 
@@ -555,4 +554,406 @@ impl Apu {
             }
         }
     }
+
+    pub fn clear_registers(&mut self) {
+        self.audena = 0;
+        self.audterm = 0;
+        self.audvol = 0;
+        self.aud1sweep = 0;
+        self.aud1len = 0;
+        self.aud1env = 0;
+        self.aud1low = 0;
+        self.aud1high = 0;
+        self.aud2len = 0;
+        self.aud2env = 0;
+        self.aud2low = 0;
+        self.aud2high = 0;
+        self.aud3ena = 0;
+        self.aud3len = 0;
+        self.aud3level = 0;
+        self.aud3low = 0;
+        self.aud3high = 0;
+        self.aud4len = 0;
+        self.aud4env = 0;
+        self.aud4poly = 0;
+        self.aud4go = 0;
+        self.wave_clock_counter = 0;
+        self.frame_sequencer_counter = 0;
+        self.frame_sequencer_step = 0;
+
+        self.channel1_state = Channel1State {
+            period_counter: 0,
+            length_timer: 0,
+            envelope_timer: 0,
+            current_volume: 0,
+            duty_position: 0,
+            is_active: false,
+            sweep_timer: 0,
+            sweep_shadow_frequency: 0,
+            sweep_enabled: false,
+            sweep_negate_used: false,
+        };
+        self.channel2_state = Channel2State {
+            period_counter: 0,
+            length_timer: 0,
+            envelope_timer: 0,
+            current_volume: 0,
+            duty_position: 0,
+            is_active: false,
+        };
+        self.channel3_state = Channel3State {
+            period_counter: 0,
+            period: 0,
+            length_timer: 0,
+            wave_index: 0,
+            is_active: false,
+        };
+        self.channel4_state = Channel4State {
+            length_timer: 0,
+            envelope_timer: 0,
+            current_volume: 0,
+            is_active: false,
+            period_counter: 0,
+            lfsr_state: 0x7FFF,
+        };
+    }
+
+    
+    
+    pub fn read(&self, address: u16) -> u8 {
+        match address {
+            // Channel 1: NR10-NR14
+            0xFF10 => 0x80 | self.aud1sweep,
+            0xFF11 => 0x3F | (self.aud1len & 0xC0),
+            0xFF12 => self.aud1env,
+            0xFF13 => 0xFF,
+            0xFF14 => 0xBF | (self.aud1high & 0x40),
+
+            // Channel 2: NR21-NR24
+            0xFF16 => 0x3F | (self.aud2len & 0xC0),
+            0xFF17 => self.aud2env,
+            0xFF18 => 0xFF,
+            0xFF19 => 0xBF | (self.aud2high & 0x40),
+
+            // Channel 3: NR30-NR34
+            0xFF1A => 0x7F | (self.aud3ena & 0x80),
+            0xFF1B => 0xFF,
+            0xFF1C => 0x9F | (self.aud3level & 0x60),
+            0xFF1D => 0xFF,
+            0xFF1E => 0xBF | (self.aud3high & 0x40),
+
+            // Channel 4: NR41-NR44
+            0xFF20 => 0xFF,
+            0xFF21 => self.aud4env,
+            0xFF22 => self.aud4poly,
+            0xFF23 => 0xBF | (self.aud4go & 0x40),
+
+            // Master volume / panning
+            0xFF24 => self.audvol,
+            0xFF25 => self.audterm,
+
+            // Master control
+            0xFF26 => {
+                let mut val = 0x70 | (self.audena & 0x80);
+
+                if self.channel1_state.is_active { val |= 0x01; }
+                if self.channel2_state.is_active { val |= 0x02; }
+                if self.channel3_state.is_active { val |= 0x04; }
+                if self.channel4_state.is_active { val |= 0x08; }
+
+                val
+            }
+
+            // Unused / unmapped
+            _ => 0xFF,
+        }
+    }
+
+
+
+
+    pub fn write(&mut self, address: u16, value: u8) {
+
+        // Length registers are writable even when the APU is powered off.
+        // Writing these registers immediately loads the length counter.
+
+        // Wave RAM is handled separately by Bus.
+
+        // NR52: Audio Master Control is always writable.
+        if address == 0xFF26 {
+            let was_enabled = self.audena & 0x80 != 0;
+            let enabled = value & 0x80 != 0;
+
+            self.audena = value & 0x80;
+
+            if was_enabled && !enabled {
+                self.clear_registers();
+            }
+
+            return;
+        }
+
+        // All other APU register writes are ignored while powered off.
+        if self.audena & 0x80 == 0 {
+            return;
+        }
+
+        match address { // Powered-on match
+
+            // ================================================
+            // Channel 1: Pulse + Sweep
+            // ================================================
+            0xFF10 => {
+                let old_negate = self.aud1sweep & 0x08 != 0;
+                let new_negate = value & 0x08 != 0;
+
+                if old_negate && !new_negate && self.channel1_state.sweep_negate_used {
+                    self.channel1_state.is_active = false;
+                }
+
+                self.aud1sweep = value & 0x7F;
+            }
+
+            0xFF11 => {
+                self.aud1len = value;
+                self.channel1_state.length_timer =
+                    64 - (value & 0x3F) as u16;
+            }
+            
+            0xFF12 => {
+                self.aud1env = value;
+
+                // DAC disabled when upper five bits are zero.
+                if value & 0xF8 == 0 {
+                    self.channel1_state.is_active = false;
+                }
+            }
+
+            0xFF13 => {
+                self.aud1low = value;
+            }
+
+            0xFF14 => {
+                // Trigger bit is not stored.
+                self.aud1high = value & 0x47;
+
+                if value & 0x80 != 0 {
+                    let frequency =
+                        (((value & 0x07) as u16) << 8)
+                        | self.aud1low as u16;
+
+                    let state = &mut self.channel1_state;
+
+                    state.duty_position = 0;
+                    state.period_counter = (2048 - frequency) * 4;
+
+                    // Reload length only if the counter is zero.
+                    if state.length_timer == 0 {
+                        state.length_timer = 64;
+                    }
+
+                    // Envelope initialization.
+                    state.current_volume = self.aud1env >> 4;
+
+                    state.envelope_timer = match self.aud1env & 0x07 {
+                        0 => 8,
+                        n => n as u16,
+                    };
+
+                    // DAC determines whether the channel actually activates.
+                    state.is_active = self.aud1env & 0xF8 != 0;
+
+                    // Initialize sweep.
+                    let pace = (self.aud1sweep >> 4) & 0x07;
+                    let shift = self.aud1sweep & 0x07;
+
+                    state.sweep_shadow_frequency = frequency;
+
+                    state.sweep_timer = if pace == 0 {
+                        8
+                    } else {
+                        pace
+                    };
+
+                    state.sweep_enabled = pace != 0 || shift != 0;
+                    state.sweep_negate_used = false;
+
+                    // Initial overflow check.
+                    if shift != 0 {
+                        let _ = self.calculate_sweep();
+                    }
+                }
+            }
+
+            // ================================================
+            // Channel 2: Pulse
+            // ================================================
+
+            0xFF16 => {
+                self.aud2len = value;
+                self.channel2_state.length_timer =
+                    64 - (value & 0x3F) as u16;
+            }
+
+            0xFF17 => {
+                self.aud2env = value;
+
+                if value & 0xF8 == 0 {
+                    self.channel2_state.is_active = false;
+                }
+            }
+
+            0xFF18 => {
+                self.aud2low = value;
+            }
+
+            0xFF19 => {
+                self.aud2high = value & 0x47;
+
+                if value & 0x80 != 0 {
+                    let frequency =
+                        (((value & 0x07) as u16) << 8)
+                        | self.aud2low as u16;
+
+                    let state = &mut self.channel2_state;
+
+                    state.duty_position = 0;
+                    state.period_counter = (2048 - frequency) * 4;
+
+                    if state.length_timer == 0 {
+                        state.length_timer = 64;
+                    }
+
+                    state.current_volume = self.aud2env >> 4;
+
+                    state.envelope_timer = match self.aud2env & 0x07 {
+                        0 => 8,
+                        n => n as u16,
+                    };
+
+                    state.is_active = self.aud2env & 0xF8 != 0;
+                }
+            }
+
+            // ================================================
+            // Channel 3: Wave
+            // ================================================
+
+            0xFF1B => {
+                self.aud3len = value;
+                self.channel3_state.length_timer =
+                    256 - value as u16;
+                return;
+            }
+
+            0xFF1A => {
+                self.aud3ena = value & 0x80;
+
+                if value & 0x80 == 0 {
+                    self.channel3_state.is_active = false;
+                }
+            }
+
+            0xFF1C => {
+                self.aud3level = value & 0x60;
+            }
+
+            0xFF1D => {
+                self.aud3low = value;
+            }
+
+            0xFF1E => {
+                self.aud3high = value & 0x47;
+
+                if value & 0x80 != 0 {
+                    let frequency =
+                        (((value & 0x07) as u16) << 8)
+                        | self.aud3low as u16;
+
+                    let state = &mut self.channel3_state;
+
+                    state.wave_index = 0;
+                    state.period = (2048 - frequency) * 2;
+                    state.period_counter = state.period;
+
+                    if state.length_timer == 0 {
+                        state.length_timer = 256;
+                    }
+
+                    state.is_active = self.aud3ena & 0x80 != 0;
+                }
+            }
+
+            // ================================================
+            // Channel 4: Noise
+            // ================================================
+
+            0xFF20 => {
+                self.aud4len = value & 0x3F;
+                self.channel4_state.length_timer =
+                    64 - (value & 0x3F) as u16;
+            }
+
+            0xFF21 => {
+                self.aud4env = value;
+
+                if value & 0xF8 == 0 {
+                    self.channel4_state.is_active = false;
+                }
+            }
+
+            0xFF22 => {
+                self.aud4poly = value;
+            }
+
+            0xFF23 => {
+                // Trigger bit is not stored.
+                self.aud4go = value & 0x40;
+
+                if value & 0x80 != 0 {
+                    let state = &mut self.channel4_state;
+
+                    state.lfsr_state = 0x7FFF;
+
+                    if state.length_timer == 0 {
+                        state.length_timer = 64;
+                    }
+
+                    state.current_volume = self.aud4env >> 4;
+
+                    state.envelope_timer = match self.aud4env & 0x07 {
+                        0 => 8,
+                        n => n as u16,
+                    };
+
+                    state.is_active = self.aud4env & 0xF8 != 0;
+
+                    let divisor_code = (self.aud4poly & 0x07) as u32;
+                    let clock_shift = ((self.aud4poly >> 4) & 0x0F) as u32;
+
+                    let divisor = match divisor_code {
+                        0 => 8,
+                        n => n * 16,
+                    };
+
+                    state.period_counter = divisor << clock_shift;
+                }
+            }
+
+            // ================================================
+            // Global APU registers
+            // ================================================
+
+            0xFF24 => {
+                self.audvol = value;
+            }
+
+            0xFF25 => {
+                self.audterm = value;
+            }
+
+            _ => {}
+        }
+    }
+
 }
