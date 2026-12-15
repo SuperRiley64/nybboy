@@ -303,11 +303,11 @@ impl Mapper for NoMapper {
     }
 
     fn save_ram(&self, ram: &[u8], path: &str) {
-        if let Ok(mut file) = fs::File::create(path) {
+        /*if let Ok(mut file) = fs::File::create(path) {
             let mut writer = std::io::BufWriter::new(file);
             writer.write_all(ram).unwrap();
             writer.flush().unwrap();
-        }
+        }*/ // No commercial game uses a battey-backed RAM with no mapper
     }
 
     fn try_load_ram(&mut self, ram: &mut [u8], path: &str) {
@@ -489,10 +489,12 @@ impl Mapper for MBC1 {
     }
 
     fn save_ram(&self, ram: &[u8], path: &str) {
-        if let Ok(mut file) = fs::File::create(path) {
-            let mut writer = std::io::BufWriter::new(file);
-            writer.write_all(ram).unwrap();
-            writer.flush().unwrap();
+        if self.has_battery { // Only save if the cartridge *can* save.
+            if let Ok(mut file) = fs::File::create(path) {
+                let mut writer = std::io::BufWriter::new(file);
+                writer.write_all(ram).unwrap();
+                writer.flush().unwrap();
+            }
         }
     }
 
