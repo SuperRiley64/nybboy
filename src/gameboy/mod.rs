@@ -1,3 +1,4 @@
+pub mod gameboy;
 pub mod apu;
 pub mod timer;
 pub mod serial;
